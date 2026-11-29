@@ -22,6 +22,7 @@
 # Responses from agents are routed back to the project tab via _agent_to_project lookup.
 
 import logging
+import os
 import threading
 from typing import TYPE_CHECKING, Callable
 
@@ -52,6 +53,7 @@ from ui.wiring import set_active_project_path, clear_active_project_path
 from utils.project_awareness import seed_project_prompts
 
 from utils.config import COMMAND_PREFIX
+from utils.ui_state import load_ui_state, save_ui_state
 
 
 class MainWindow(Gtk.ApplicationWindow):
@@ -129,6 +131,9 @@ class MainWindow(Gtk.ApplicationWindow):
                 pane.release()
             except Exception:
                 logger.exception("close-request: settings release failed")
+        # SPEC-68 §2.2: persist the seven UI-state keys. Advisory — a failed
+        # save must never block the close, so the handler still returns False.
+        self._save_ui_state_safely()
         return False  # allow default close handling
 
     def _build(self):
@@ -859,6 +864,9 @@ class MainWindow(Gtk.ApplicationWindow):
         paned.set_shrink_start_child(False)
         paned.set_shrink_end_child(False)
         paned.set_position(250)
+        # SPEC-68 §2.2: promoted from a local so MainWindow._apply_ui_state()
+        # can restore the saved left/right split.
+        self._h_paned = paned
 
         # Vertical layout: the paned is the only child (SPEC-58 §2e — the
         # A-9 status bar and its agent_id label are gone).
@@ -884,6 +892,143 @@ class MainWindow(Gtk.ApplicationWindow):
         right_box.remove(self._main_content)
         self._activity_paned.set_start_child(self._main_content)
         right_box.append(self._activity_paned)
+
+        # SPEC-68 §2.2: last step of the composition root — apply persisted
+        # geometry, the left notebook page, the last project, and the solo
+        # target. Advisory only: a bad file never blocks startup.
+        self._apply_ui_state()
+
+    # ── UI state (SPEC-68 §2.2) ──────────────────────────────────────────────
+
+    def _gather_ui_state(self) -> dict:
+        """Collect the seven persisted keys from the live widgets.
+
+        ONE helper for both writers (close-request and the solo-target
+        callback), so the two can never drift apart. A value that cannot be
+        read is simply omitted: get_width()/get_height() return 0 before the
+        window is realized and a 0 would clamp to the range floor, which would
+        silently shrink the next launch (SPEC-68 §7 keeps the previous ints).
+        """
+        state: dict = {}
+        width = self.get_width()
+        height = self.get_height()
+        if not width or not height:
+            # 0 means "not realized yet" (the startup project-open save runs
+            # before the surface exists). Carry the persisted ints forward so
+            # this write does not erase them — SPEC-68 §7 "previous ints kept".
+            try:
+                prior = load_ui_state()
+            except Exception:
+                logger.exception("ui-state: prior geometry read failed")
+                prior = {}
+            width = width or prior.get("width")
+            height = height or prior.get("height")
+        if width:
+            state["width"] = width
+        if height:
+            state["height"] = height
+
+        h_paned = getattr(self, "_h_paned", None)
+        if h_paned is not None:
+            state["h_pane"] = h_paned.get_position()
+        activity_paned = getattr(self, "_activity_paned", None)
+        if activity_paned is not None:
+            state["v_pane"] = activity_paned.get_position()
+        main_content = getattr(self, "_main_content", None)
+        chat_paned = getattr(main_content, "_chat_paned", None) if main_content else None
+        if chat_paned is not None:
+            state["chat_pane"] = chat_paned.get_position()
+
+        left_panel = getattr(self, "_left_panel", None)
+        notebook = getattr(left_panel, "_PAP_notebook", None) if left_panel else None
+        if notebook is not None:
+            state["left_page"] = notebook.get_current_page()
+
+        project_handler = getattr(self, "_project_handler", None)
+        if project_handler is not None:
+            name = project_handler.get_active_project_name()
+            path = project_handler.get_active_project_path()
+            if name:
+                state["last_project_name"] = name
+            if path:
+                state["last_project_path"] = path
+            # dict[str, str | None] → None values omitted (a project with no
+            # solo target is an absent key, not an empty string).
+            solo = {
+                k: v for k, v in dict(project_handler._solo_targets).items()
+                if isinstance(v, str) and v
+            }
+            if solo:
+                state["solo_targets"] = solo
+        return state
+
+    def _save_ui_state_safely(self) -> None:
+        """Gather and persist UI state. Never raises — state is advisory."""
+        try:
+            save_ui_state(self._gather_ui_state())
+        except Exception:
+            logger.exception("ui-state: save failed (state is advisory)")
+
+    def _apply_ui_state(self) -> None:
+        """Apply persisted UI state after all widgets exist (SPEC-68 §2.2).
+
+        Order matters: geometry first, then the left page, then the project
+        (whose opened-callback re-saves state), then the solo target — which
+        can only be restored once the project's members are known.
+        """
+        try:
+            state = load_ui_state()
+        except Exception:
+            logger.exception("ui-state: load failed (starting with defaults)")
+            return
+        if not state:
+            return
+
+        width = state.get("width")
+        height = state.get("height")
+        if width is not None and height is not None:
+            self.set_default_size(width, height)
+
+        h_paned = getattr(self, "_h_paned", None)
+        if h_paned is not None and state.get("h_pane") is not None:
+            h_paned.set_position(state["h_pane"])
+        activity_paned = getattr(self, "_activity_paned", None)
+        if activity_paned is not None and state.get("v_pane") is not None:
+            activity_paned.set_position(state["v_pane"])
+        main_content = getattr(self, "_main_content", None)
+        chat_paned = getattr(main_content, "_chat_paned", None) if main_content else None
+        if chat_paned is not None and state.get("chat_pane") is not None:
+            chat_paned.set_position(state["chat_pane"])
+
+        left_page = state.get("left_page")
+        left_panel = getattr(self, "_left_panel", None)
+        notebook = getattr(left_panel, "_PAP_notebook", None) if left_panel else None
+        if notebook is not None and left_page is not None:
+            notebook.set_current_page(left_page)
+
+        name = state.get("last_project_name")
+        path = state.get("last_project_path")
+        project_handler = getattr(self, "_project_handler", None)
+        if not path or not os.path.isdir(path) or project_handler is None:
+            return
+        project_name = name or os.path.basename(path.rstrip(os.sep))
+        try:
+            project_handler.open_project(project_name, path)
+        except Exception:
+            logger.exception("ui-state: restoring project %r failed", path)
+            return
+
+        # Solo target: only when that session is still a member of the
+        # project (a removed agent must not leave the room pointed at a ghost).
+        target = (state.get("solo_targets") or {}).get(project_name)
+        if not target:
+            return
+        try:
+            members = project_handler.get_project_members(project_name) or []
+            if target in members:
+                project_handler.set_solo_target(project_name, target)
+        except Exception:
+            logger.exception("ui-state: restoring solo target %r failed", target)
 
 
     # ── Keyboard shortcuts ───────────────────────────────────────────────────
@@ -2168,6 +2313,10 @@ class MainWindow(Gtk.ApplicationWindow):
             self._on_feed_bar_update(name, len(members))
         except Exception:
             logger.exception("Failed to re-evaluate settings bar on project open")
+        # SPEC-68 §2.2: persist the now-active project. open_project raises on
+        # a failed open and only then reaches this callback, so a failed open
+        # is never written.
+        self._save_ui_state_safely()
 
     def _on_project_created_system_bubble(self, name: str, path: str) -> None:
         """Render the project-created System bubble (composition-root side).
@@ -2266,6 +2415,9 @@ class MainWindow(Gtk.ApplicationWindow):
             len(members),
             solo_target=self._project_handler.get_solo_target(project_name),
         )
+        # SPEC-68 §2.2: a Chat: click persists before close. Same gather
+        # helper as the close path, so the two writers cannot diverge.
+        self._save_ui_state_safely()
 
     def _refresh_settings_bar_for_active(self, auto_accept_level=None):
         """Helper: rebuild the settings bar for the currently active project.
