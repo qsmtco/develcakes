@@ -149,6 +149,21 @@ class MainContent(Gtk.Box):
         self._on_autoaccept_cycle = None
         self._on_connect_clicked = None
         self._on_stop_all_clicked = None
+        # SPEC-68 §2.5: branch list/checkout + push are window-owned
+        # (utils/git_ops + dialogs stay out of the view). None until wired.
+        self._on_branch_clicked = None
+        self._on_push_clicked = None
+        # SPEC-68 §2.3: source view state. One page, created on first open
+        # and reused; the session key uses the reserved `source:` prefix
+        # (canvas:/welcome:/project:/agent: are the other reserved roots),
+        # so it cannot collide with a real chat session key. The key is
+        # deliberately ABSENT from _tab_sessions (the page widget is the box;
+        # the notebook tracks it by identity) — see open_source.
+        self._source_view = None
+        self._source_session_key = "source:view"
+        # SPEC-68 §2.5: current bar's branch button (window parents its
+        # popover here); None on the empty-project bar shape.
+        self._branch_button = None
         self._build_transport_cluster()
 
         # --- BOTTOM: User input area + button bar ---
@@ -266,6 +281,9 @@ class MainContent(Gtk.Box):
         paned.set_shrink_start_child(False)
         paned.set_shrink_end_child(False)
         paned.set_position(400)
+        # SPEC-68 §2.2: promoted from a local so MainWindow._apply_ui_state()
+        # can restore the saved chat/input split.
+        self._chat_paned = paned
 
         self.append(paned)
 
@@ -338,6 +356,34 @@ class MainContent(Gtk.Box):
 
     def set_on_stop_all_clicked(self, cb) -> None:
         self._on_stop_all_clicked = cb
+
+    # ── SPEC-68 §2.5: branch / push (window owns git + dialogs) ──────────
+
+    def set_on_branch_clicked(self, cb) -> None:
+        """Set the branch-popover callback. cb() — window runs
+        list_local_branches and presents the Gtk.Popover. None clears."""
+        self._on_branch_clicked = cb
+
+    def set_on_push_clicked(self, cb) -> None:
+        """Set the push-confirm callback. cb() — window runs the
+        Gtk.MessageDialog confirm and the push worker. None clears."""
+        self._on_push_clicked = cb
+
+    def _on_branch_label_clicked(self, *_args) -> None:
+        """Branch button clicked — delegate to the window when wired."""
+        if self._on_branch_clicked is not None:
+            self._on_branch_clicked()
+
+    def _on_push_btn_clicked(self, *_args) -> None:
+        """Push button clicked — delegate to the window when wired."""
+        if self._on_push_clicked is not None:
+            self._on_push_clicked()
+
+    def branch_button(self):
+        """The current bar's branch Gtk.Button (window parents its
+        popover to it). None when the bar shows the empty-project shape."""
+        return self._branch_button
+
 
     def set_telegram_bridge_state(self, state: str) -> None:
         """Paint the connect pip. Unknown states match disconnected."""
@@ -441,15 +487,38 @@ class MainContent(Gtk.Box):
         auto_label.connect("clicked", lambda _b: self._on_autoaccept_label_clicked(auto_accept_level))
         info_box.append(auto_label)
 
-        # Git branch (read-only) — interpolated into markup, must be xml_escape_text'd.
+        # Git branch — clickable (SPEC-68 §2.5): opens the local-branch
+        # popover. Frameless Gtk.Button with the same markup the read-only
+        # label used; window decides whether the popover shows.
         branch_text = branch_name or "—"
-        branch_label = Gtk.Label()
-        branch_label.set_markup(
+        branch_label = Gtk.Button()
+        branch_label.set_has_frame(False)   # GTK4 — set_relief()/ReliefStyle do NOT exist
+        branch_label.set_focus_on_click(False)
+        _branch_lbl = Gtk.Label()
+        _branch_lbl.set_markup(
             f'<span font_desc="Sans 10" foreground="#cfd8e8">Git:</span> '
             f'<span font_desc="Sans 10" foreground="#6b9bd8">⎇ {xml_escape_text(branch_text)}</span>'
         )
-        branch_label.set_margin_start(4)
+        branch_label.set_child(_branch_lbl)
+        branch_label.connect(
+            "clicked", lambda _b: self._on_branch_label_clicked())
+        self._branch_button = branch_label
         info_box.append(branch_label)
+
+        # Push — frameless, next to the branch button. Confirm dialog +
+        # worker live in the window (dialog parenting, thread rules).
+        push_btn = Gtk.Button()
+        push_btn.set_has_frame(False)
+        push_btn.set_focus_on_click(False)
+        _push_lbl = Gtk.Label()
+        _push_lbl.set_markup(
+            f'<span font_desc="Sans 10" foreground="#cfd8e8">Push:</span> '
+            f'<span font_desc="Sans 10" foreground="#6b9bd8">⬆ origin</span>'
+        )
+        push_btn.set_child(_push_lbl)
+        push_btn.connect("clicked", lambda _b: self._on_push_btn_clicked())
+        info_box.append(push_btn)
+
         info_box.append(self._transport_cluster)
 
         self._project_settings.append(info_box)
@@ -1061,6 +1130,71 @@ class MainContent(Gtk.Box):
         page_idx = self._find_page_by_session(session_key)
         if page_idx is not None:
             self._close_tab(page_idx)
+
+    # ── Source view (SPEC-68 §2.3) ──────────────────────────────────────
+
+    def open_source(self, project_path: str, file_path: str):
+        """Open (or reuse) the read-only source view page and show a file.
+
+        The page is a plain Gtk.Box (the SourceView) appended to the chat
+        notebook on FIRST open and REUSED afterwards — title = basename.
+        Its session key uses the reserved ``source:`` prefix, so it can
+        never collide with a chat session key, and it is deliberately
+        absent from _tab_sessions: identity is the page widget itself.
+
+        Safety notes verified against this class:
+        - _reindex_tabs keys on _tab_chat_boxes (which never holds this
+          page), so reindexing ignores it; the page's notebook position
+          shifts naturally and is never consulted.
+        - _on_notebook_switch_page calls scroll_chat_to_bottom(page_num),
+          which resolves _tab_chat_boxes.get(page_num) → None for this
+          page and returns without touching any surface.
+        - The tab label is a plain Gtk.Label (no × / no gestures), so the
+          page has no close path and none of _close_tab's session
+          fan-out ever runs for it. Reuse-per-session; _find_source_page
+          re-scans by identity in case the notebook is ever rebuilt.
+
+        A non-"ok" show_file result becomes the buffer text
+        ``Cannot open this file ({reason}).`` and nothing else.
+        """
+        from ui.views.source_view import SourceView
+
+        page_widget = self._find_source_page()
+        if page_widget is None:
+            self._source_view = SourceView()
+            self._source_view.set_hexpand(True)
+            self._source_view.set_vexpand(True)
+            title = os.path.basename(file_path) if file_path else "source"
+            page_idx = self._chat_notebook.append_page(
+                self._source_view, Gtk.Label(label=title))
+            # NO _tab_sessions entry: the key stays reserved. The page is
+            # tracked via _source_view identity (see _find_source_page).
+            self._chat_notebook.set_show_tabs(True)
+            self._chat_notebook.set_current_page(page_idx)
+        else:
+            self._chat_notebook.set_current_page(
+                self._chat_notebook.page_num(page_widget))
+
+        return self._source_view.show_file(project_path, file_path)
+
+    def _find_source_page(self):
+        """The notebook page widget for the source view, or None.
+
+        Identity scan over notebook pages (NOT _tab_sessions — the source
+        page has no session entry). GTK pages survive as objects; page_num
+        maps back to the index when needed.
+        """
+        view = self._source_view
+        if view is None:
+            return None
+        n_pages = self._chat_notebook.get_n_pages()
+        for idx in range(n_pages):
+            if self._chat_notebook.get_nth_page(idx) is view:
+                return view
+        # The page was closed (×) — drop the reference so the next open
+        # creates a fresh page.
+        self._source_view = None
+        return None
 
     def scroll_chat_to_bottom(self, page_index=None):
         """Scroll the active chat document to the bottom.

@@ -226,6 +226,9 @@ from agent.llm.cost import cost_for_model
 # ── Anthropic converters (extracted to agent/llm/convert.py, Phase B2) ──────
 from agent.llm.convert import normalize_tool_history
 
+# ── SPEC-68 §2.4: ```image fences → provider image parts (wire list only) ───
+from agent.llm.images import apply_image_parts
+
 # ── LLM providers (extracted to agent/llm/, Phase B4) ───────────────────────
 from agent.llm.registry import get_provider as _get_provider
 
@@ -3791,6 +3794,9 @@ class AgentRuntime:
             logger.debug("[call-llm] sk=%s streaming=True provider=%s model=%s msg_count=%d",
                          session_key, provider_name, model, len(messages))
             caller_key = self._resolve_caller_key(provider_cfg, model)
+            # SPEC-68 §2.4: the wire list carries image parts; the stored
+            # Conversation.messages stays strings (to_api_messages untouched).
+            messages = apply_image_parts(messages, caller_key)
             try:
                 return self._call_llm_streaming(
                     session_key=session_key,
@@ -3825,6 +3831,8 @@ class AgentRuntime:
                 f"(caller_key={caller_key!r}). "
                 f"Set the 'caller' field in Settings → Providers."
             )
+        # SPEC-68 §2.4: same wire-list transform as the streaming branch above.
+        messages = apply_image_parts(messages, caller_key)
 
         try:
             provider = _get_provider(caller_key)

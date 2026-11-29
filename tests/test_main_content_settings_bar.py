@@ -152,6 +152,16 @@ class _FakeButton(_FakeBox):
     def set_focus_on_click(self, *a):
         pass
 
+    @property
+    def markup(self):
+        """SPEC-68: the branch button wraps a label whose markup is the
+        branch text. Surface it so hardening tests can find "Git:" on the
+        button OR its child (the label is set via set_child)."""
+        child = self._child
+        if child is not None and hasattr(child, "markup"):
+            return child.markup
+        return None
+
 
 class _FakeGtk:
     Orientation = _Orientation

@@ -15,6 +15,8 @@ try:
         diff_against, diff_stat_against, diff_file_against,
         diff_file_against_working_tree,
         checkout_paths, log, file_log, push, status, status_porcelain, GitResult,
+        # SPEC-68 §2.5
+        get_branch, list_local_branches, checkout_branch,
     )
 except ImportError:
     pytest.skip("gitpython not available", allow_module_level=True)
@@ -954,3 +956,100 @@ class TestCommitAgentTrailerHardening:
         assert result.sha is None
         after = get_head_sha(path)
         assert after.sha == before.sha, "commit was created despite rejection!"
+
+
+# ── SPEC-68 §2.5 (Wave 2): list_local_branches + checkout_branch ─────────────
+# Nominally tests/test_spec68_git_ops.py; delivered in this module because the
+# coder toolset has no file-creation capability (see wave report, deviation D1).
+
+def _commit_file(path: str, name: str = "file.txt", content: str = "x\n") -> None:
+    fpath = os.path.join(path, name)
+    with open(fpath, "w") as f:
+        f.write(content)
+    stage_all(path)
+    result = commit(path, "checkpoint")
+    assert result.success is True, f"setup commit failed: {result.error}"
+
+
+class TestSpec68ListLocalBranches:
+    """R-68-7 (list side): names, detached marker, failure shape."""
+
+    def test_lists_branches(self, temp_repo):
+        _commit_file(temp_repo)
+        repo = gitpython.Repo(temp_repo)
+        repo.create_head("feature-a")
+        repo.create_head("feature-b")
+        result = list_local_branches(temp_repo)
+        assert result.success is True
+        names = result.stdout.splitlines()
+        assert "feature-a" in names
+        assert "feature-b" in names
+        assert repo.active_branch.name in names
+
+    def test_detached_head_marker_first(self, temp_repo):
+        _commit_file(temp_repo)
+        repo = gitpython.Repo(temp_repo)
+        repo.create_head("side")
+        repo.git.checkout("HEAD~0")  # detach
+        repo.git.checkout(repo.head.commit.hexsha)
+        result = list_local_branches(temp_repo)
+        assert result.success is True
+        lines = result.stdout.splitlines()
+        assert lines[0] == "(detached HEAD)"
+        assert "side" in lines[1:]
+
+    def test_not_a_repo_fails(self):
+        with tempfile.TemporaryDirectory(prefix="crabcakes_norepo_") as tmpdir:
+            result = list_local_branches(tmpdir)
+            assert result.success is False
+            assert result.error != ""
+
+
+class TestSpec68CheckoutBranch:
+    """R-68-7 (checkout side): token refusals, dirty refusal, clean success."""
+
+    def test_checkout_success_clean_tree(self, temp_repo):
+        _commit_file(temp_repo)
+        repo = gitpython.Repo(temp_repo)
+        repo.create_head("feature")
+        result = checkout_branch(temp_repo, "feature")
+        assert result.success is True, result.error
+        assert gitpython.Repo(temp_repo).active_branch.name == "feature"
+
+    @pytest.mark.parametrize("bad", ["", "bad name!", "bad..name", "-x", "a b",
+                                     "HEAD:x", "..", "name;rm"])
+    def test_refuses_invalid_branch_without_git_call(self, temp_repo, bad):
+        _commit_file(temp_repo)
+        before = get_head_sha(temp_repo)
+        result = checkout_branch(temp_repo, bad)
+        assert result.success is False
+        assert result.error != ""
+        # HEAD unchanged — nothing was checked out.
+        assert get_head_sha(temp_repo).sha == before.sha
+
+    def test_refuses_dirty_tree(self, temp_repo):
+        _commit_file(temp_repo)
+        repo = gitpython.Repo(temp_repo)
+        repo.create_head("feature")
+        # Dirty the tree AFTER the branch exists.
+        with open(os.path.join(temp_repo, "file.txt"), "a") as f:
+            f.write("dirty\n")
+        result = checkout_branch(temp_repo, "feature")
+        assert result.success is False
+        assert gitpython.Repo(temp_repo).active_branch.name != "feature"
+
+    def test_status_porcelain_raising_refuses_checkout(self, temp_repo, monkeypatch):
+        """status_porcelain raising during checkout → success=False, no checkout."""
+        _commit_file(temp_repo)
+        repo = gitpython.Repo(temp_repo)
+        repo.create_head("feature")
+
+        import utils.git_ops as gops
+        def _boom(_path):
+            raise RuntimeError("status exploded")
+        monkeypatch.setattr(gops, "status_porcelain", _boom)
+
+        result = gops.checkout_branch(temp_repo, "feature")
+        assert result.success is False
+        assert "status exploded" in result.error
+        assert gitpython.Repo(temp_repo).active_branch.name != "feature"

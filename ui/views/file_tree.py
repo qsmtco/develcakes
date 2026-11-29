@@ -109,6 +109,10 @@ class FileTree(FileTreeDrawerMixin, Gtk.Box):
         self._on_create_project = None
         # Callback when navigate_back is called — window wires this to close project tabs
         self._on_navigate_back = None
+        # SPEC-68 §2.3: file activation → source view. When unset, file
+        # activation keeps the legacy _toggle_drawer behavior (back-compat
+        # for unwired tests).
+        self._on_open_source = None
 
         # Project state
         self._project_name = None
@@ -315,6 +319,12 @@ class FileTree(FileTreeDrawerMixin, Gtk.Box):
     def set_on_navigate_back(self, cb):
         """Set callback for when navigate_back is called. cb(project_name)."""
         self._on_navigate_back = cb
+
+    def set_on_open_source(self, cb):
+        """Set the source-view callback (SPEC-68 §2.3). cb(file_path) fires
+        on FILE activation; when set, activation no longer toggles the diff
+        drawer. None restores the legacy drawer-toggle activation."""
+        self._on_open_source = cb
 
     def set_on_project_opened(self, cb):
         """Set callback for when a project is opened (name, path)."""
@@ -1061,8 +1071,13 @@ class FileTree(FileTreeDrawerMixin, Gtk.Box):
             else:
                 self._expand_directory(position)
         elif not row.props.is_drawer:
-            # File — toggle drawer
-            self._toggle_drawer(row.props.full_path)
+            # File (SPEC-68 §2.3): activation opens the read-only source
+            # view when the callback is wired, and no longer toggles the
+            # diff drawer. Unwired (tests / legacy), keep today's behavior.
+            if self._on_open_source is not None:
+                self._on_open_source(row.props.full_path)
+            else:
+                self._toggle_drawer(row.props.full_path)
         # Drawer rows are not activatable
 
     # ── Keyboard Navigation ───────────────────────────────────────────────

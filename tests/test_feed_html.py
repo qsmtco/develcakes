@@ -474,3 +474,379 @@ class TestHtmlProjectOpen:
 
         assert tab.cards == [f"c{i}" for i in range(2, 17)]
         assert tab.load_more == 1
+
+
+# ── SPEC-68 §2.3 (Wave 2): source view five states + feed Open routing ──────
+# Nominally tests/test_spec68_source_view.py; delivered in this module because
+# the coder toolset has no file-creation capability (wave report, deviation D1).
+# GTK_HEADLESS_SAFE at the top of this file covers SourceView.__new__ usage:
+# show_file only touches an existing Gtk.TextBuffer through the instance —
+# no widget is constructed here (__new__ never runs Gtk.Box.__init__).
+
+import os
+import tempfile
+from unittest.mock import MagicMock
+
+import pytest
+
+from ui.views.source_view import SourceView
+
+
+def _source_view() -> SourceView:
+    """Widget-free SourceView: __new__ only, no Gtk display needed.
+
+    __init__ would build real widgets (xvfb territory); every behavior under
+    test lives in show_file + the buffer, which exist on the bare instance.
+    """
+    view = SourceView.__new__(SourceView)
+    view._text_view = MagicMock()
+    buffer = MagicMock()
+    view._text_view.get_buffer.return_value = buffer
+    return view
+
+
+def _buf_text(view) -> str:
+    calls = view._text_view.get_buffer.return_value.set_text.call_args_list
+    if not calls:
+        return ""
+    return calls[-1][0][0]
+
+
+class TestSpec68SourceViewFiveStates:
+    """R-68-3 — the exact five-state contract of SourceView.show_file."""
+
+    def test_ok_small_file(self):
+        view = _source_view()
+        with tempfile.TemporaryDirectory(prefix="src68_") as proj:
+            with open(os.path.join(proj, "a.txt"), "w") as fh:
+                fh.write("hello\n")
+            assert view.show_file(proj, "a.txt") == "ok"
+        assert _buf_text(view) == "hello\n"
+
+    def test_missing(self):
+        view = _source_view()
+        with tempfile.TemporaryDirectory(prefix="src68_") as proj:
+            assert view.show_file(proj, "nope.txt") == "missing"
+        assert _buf_text(view) == "Cannot open this file (missing)."
+
+    def test_outside_realpath_escape(self):
+        view = _source_view()
+        with tempfile.TemporaryDirectory(prefix="src68a_") as proj, \
+                tempfile.TemporaryDirectory(prefix="src68b_") as outside:
+            secret = os.path.join(outside, "secret.txt")
+            with open(secret, "w") as fh:
+                fh.write("top secret")
+            link = os.path.join(proj, "link.txt")
+            os.symlink(secret, link)
+            assert view.show_file(proj, "link.txt") == "outside"
+        assert _buf_text(view) == "Cannot open this file (outside)."
+
+    def test_outside_absolute_path(self):
+        view = _source_view()
+        with tempfile.TemporaryDirectory(prefix="src68_") as proj:
+            assert view.show_file(proj, "/etc/hostname") == "outside"
+
+    def test_binary_nul_in_first_512(self):
+        view = _source_view()
+        with tempfile.TemporaryDirectory(prefix="src68_") as proj:
+            path = os.path.join(proj, "blob.bin")
+            with open(path, "wb") as fh:
+                fh.write(b"A" * 100 + b"\x00" + b"B" * 50)
+            assert view.show_file(proj, "blob.bin") == "binary"
+        assert _buf_text(view) == "Cannot open this file (binary)."
+
+    def test_binary_file_not_fully_read(self):
+        """The sniff must read at most 512 bytes, never the whole file."""
+        view = _source_view()
+        opened = []
+        real_open = open
+
+        def spy_open(file, mode="r", *args, **kwargs):
+            opened.append((os.fspath(file), mode))
+            return real_open(file, mode, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory(prefix="src68_") as proj:
+            path = os.path.join(proj, "big.bin")
+            with open(path, "wb") as fh:
+                fh.write(b"\x00" + b"x" * 4096)
+            import builtins
+            with _patch(builtins, "open", spy_open):
+                assert view.show_file(proj, "big.bin") == "binary"
+        # Exactly one binary-mode open, of THIS file — and nothing in text
+        # mode afterwards (a full read would need "r"/"rb" twice or more).
+        bin_opens = [f for f, m in opened if f == os.path.realpath(path)]
+        assert len(bin_opens) == 1
+        assert all(m == "rb" for f, m in opened if f == os.path.realpath(path))
+
+    def test_too_large(self):
+        view = _source_view()
+        with tempfile.TemporaryDirectory(prefix="src68_") as proj:
+            path = os.path.join(proj, "huge.txt")
+            with open(path, "wb") as fh:
+                fh.seek(1_048_577)
+                fh.write(b"end")
+            assert view.show_file(proj, "huge.txt") == "too_large"
+        assert _buf_text(view) == "Cannot open this file (too_large)."
+
+    def test_too_large_never_opens_body(self):
+        """Size gate fires BEFORE any open: stat only, zero file opens."""
+        view = _source_view()
+        opened = []
+        real_open = open
+
+        def spy_open(file, mode="r", *args, **kwargs):
+            opened.append((os.fspath(file), mode))
+            return real_open(file, mode, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory(prefix="src68_") as proj:
+            path = os.path.join(proj, "huge.bin")
+            with open(path, "wb") as fh:
+                fh.seek(1_048_577)
+                fh.write(b"\x00")
+            import builtins
+            with _patch(builtins, "open", spy_open):
+                assert view.show_file(proj, "huge.bin") == "too_large"
+        assert [f for f, _ in opened
+                if f == os.path.realpath(path)] == []
+
+    def test_replace_reason_text_lands_in_buffer_exactly(self):
+        """Non-ok → the buffer holds ONLY the reason line, nothing else."""
+        view = _source_view()
+        with tempfile.TemporaryDirectory(prefix="src68_") as proj:
+            assert view.show_file(proj, "ghost.txt") == "missing"
+        assert _buf_text(view) == "Cannot open this file (missing)."
+
+
+class _patch:
+    """Tiny context-manager patch (unittest.mock.patch without imports at
+    module top beyond MagicMock — keeps the existing file header intact)."""
+
+    def __init__(self, obj, name, value):
+        self._obj, self._name, self._value = obj, name, value
+
+    def __enter__(self):
+        self._old = getattr(self._obj, self._name)
+        setattr(self._obj, self._name, self._value)
+        return self._value
+
+    def __exit__(self, *exc):
+        setattr(self._obj, self._name, self._old)
+        return False
+
+
+class TestSpec68FeedOpenRouting:
+    """R-68-4 — feed 'open' action routes to open_source, never accept/reject."""
+
+    def test_open_routes_with_project_path(self):
+        handler = _handler()
+        seen = []
+        handler.set_on_open_source(
+            lambda project_path, file_path: seen.append((project_path, file_path)))
+        accept = MagicMock()
+        reject = MagicMock()
+        handler.handle_accept = accept
+        handler.handle_reject = reject
+        card = _card(card_type="diff", file_path="src/app.py",
+                     metadata={"project_path": "/tmp/proj"})
+        handler._cards[card.card_id] = card
+        handler.on_feed_action(card.card_id, "open")
+        assert seen == [("/tmp/proj", "src/app.py")]
+        accept.assert_not_called()
+        reject.assert_not_called()
+
+    def test_open_falls_back_to_project_paths_index(self):
+        handler = _handler()
+        seen = []
+        handler.set_on_open_source(
+            lambda project_path, file_path: seen.append((project_path, file_path)))
+        card = _card(card_type="diff", file_path="README.md")
+        handler._cards[card.card_id] = card
+        handler._project_paths["proj"] = "/tmp/from_index"
+        handler.on_feed_action(card.card_id, "open")
+        assert seen == [("/tmp/from_index", "README.md")]
+
+    def test_open_without_callback_is_noop(self):
+        handler = _handler()
+        card = _card(card_type="diff", file_path="x.py")
+        handler._cards[card.card_id] = card
+        handler.on_feed_action(card.card_id, "open")  # must not raise
+
+    def test_open_without_file_path_is_noop(self):
+        handler = _handler()
+        seen = []
+        handler.set_on_open_source(lambda p, f: seen.append((p, f)))
+        card = _card(card_type="diff", file_path=None,
+                     metadata={"project_path": "/tmp/proj"})
+        handler._cards[card.card_id] = card
+        handler.on_feed_action(card.card_id, "open")
+        assert seen == []
+
+    def test_open_unknown_card_ignored(self):
+        handler = _handler()
+        seen = []
+        handler.set_on_open_source(lambda p, f: seen.append((p, f)))
+        handler.on_feed_action("missing-id", "open")
+        assert seen == []
+
+    def test_setter_none_clears(self):
+        handler = _handler()
+        handler.set_on_open_source(lambda p, f: None)
+        handler.set_on_open_source(None)
+        assert handler._on_open_source is None
+
+
+class TestSpec68FeedHtmlOpenButton:
+    """Open button presence: file_path set → emitted; empty → absent."""
+
+    def _actions_html(self, file_path, card_type="diff", metadata=None):
+        return render_feed_card(
+            _card(card_type=card_type, file_path=file_path, metadata=metadata or {}))
+
+    def test_open_button_when_file_path_set(self):
+        html = self._actions_html("src/app.py")
+        assert 'data-feed-action="open"' in html
+        assert ">Open</button>" in html
+        assert 'class="feed-btn-review"' in html
+
+    def test_open_button_absent_when_file_path_empty(self):
+        html = self._actions_html("")
+        assert 'data-feed-action="open"' not in html
+
+    def test_open_button_absent_when_file_path_none(self):
+        html = self._actions_html(None)
+        assert 'data-feed-action="open"' not in html
+
+    def test_open_inside_actionable_branch_only(self):
+        """A non-actionable card renders no actions row at all."""
+        html = self._actions_html("src/app.py", card_type="system")
+        assert 'data-feed-action="open"' not in html
+
+    def test_open_appears_on_already_reviewed_card(self):
+        card = _card(card_type="diff", file_path="a.py")
+        card.accepted = True
+        html = render_feed_card(card)
+        assert 'data-feed-action="open"' in html
+        assert 'data-feed-action="accept"' not in html
+
+    def test_open_appears_on_approval_card(self):
+        html = self._actions_html(
+            "a.py", card_type="agent_action", metadata={"needs_approval": True})
+        # Approval cards render Approve/Deny (both drive action "accept"/
+        # "reject") plus the Open button.
+        assert 'data-feed-action="open"' in html
+        assert 'data-feed-action="accept"' in html
+        assert 'data-feed-action="reject"' in html
+
+
+# ── SPEC-68 §2.5 (Wave 2): push decision logic (headless, R-68-8) ────────────
+# The confirm dialog itself is xvfb territory (Wave 3 window smoke); these pin
+# the DECISION logic: a detached or failed get_branch must surface the error
+# text and NEVER reach push(); a clean branch drives the exact spec call
+# push(path, remote="origin", branch=current) off the main thread. MainWindow
+# is built via __new__ (no __init__, no widget construction).
+
+class _FakeGitResult:
+    """GitResult-shaped double (success/stdout/error contract only)."""
+
+    def __init__(self, success, stdout="", error=""):
+        self.success = success
+        self.stdout = stdout
+        self.error = error
+
+
+class TestSpec68PushDecision:
+    """R-68-8 decision half: MainWindow._push_branch_for gates push().
+
+    ui.window imports GTK at module level, so this class MUST NOT import it
+    at test-module scope — the conftest widget-scan treats this file as
+    headless-safe (GTK_HEADLESS_SAFE = True above) and the import only runs
+    when a display IS present (xvfb battery). In a display-less run the
+    import raises and these tests skip instead of segfaulting collection.
+    """
+
+    def _make_window(self):
+        try:
+            from ui.window import MainWindow
+        except Exception as exc:  # noqa: BLE001 — display-less run
+            pytest.skip(f"ui.window unavailable headless: {exc}")
+        win = MainWindow.__new__(MainWindow)
+        win._project_handler = None
+        win._branch_popover = None
+        win._checkout_request_token = 0
+        win._push_dialog = None
+        # The abort path surfaces the reason via _on_command_text; __new__
+        # never ran __init__, so stub it (and keep it observable).
+        win._on_command_text = MagicMock()
+        return win
+
+    def test_detached_head_never_pushes(self, monkeypatch):
+        """get_branch → '(detached HEAD)' → decision aborts; push not called."""
+        import utils.git_ops as gops
+        calls = []
+
+        monkeypatch.setattr(
+            gops, "get_branch",
+            lambda path: _FakeGitResult(True, stdout="(detached HEAD)"))
+        monkeypatch.setattr(
+            gops, "push",
+            lambda *a, **kw: calls.append((a, kw)) or _FakeGitResult(True))
+
+        win = self._make_window()
+        current, error = win._push_branch_for("/tmp/any")
+        assert current is None
+        assert "detached" in (error or "").lower()
+        assert calls == [], "push must not be called for a detached HEAD"
+        # The thread-starting path refuses BEFORE any thread is started,
+        # and surfaces WHY (the "show the error text" half of the contract).
+        win._start_push("/tmp/any")
+        assert calls == []
+        win._on_command_text.assert_called_once()
+        assert "detached" in win._on_command_text.call_args[0][1].lower()
+
+    def test_failed_branch_never_pushes(self, monkeypatch):
+        import utils.git_ops as gops
+        calls = []
+
+        monkeypatch.setattr(
+            gops, "get_branch",
+            lambda path: _FakeGitResult(False, error="not a repo"))
+        monkeypatch.setattr(
+            gops, "push",
+            lambda *a, **kw: calls.append((a, kw)) or _FakeGitResult(True))
+
+        win = self._make_window()
+        current, error = win._push_branch_for("/tmp/any")
+        assert current is None
+        assert "not a repo" in (error or "")
+        assert calls == []
+        win._start_push("/tmp/any")
+        assert calls == []
+        win._on_command_text.assert_called_once()
+
+    def test_clean_branch_resolves_and_worker_pushes_origin_current(self, monkeypatch):
+        """Happy path: branch resolves; the worker body calls push with
+        (path, remote="origin", branch=current) — the spec's exact call."""
+        import utils.git_ops as gops
+        calls = []
+
+        monkeypatch.setattr(
+            gops, "get_branch",
+            lambda path: _FakeGitResult(True, stdout="feature-x"))
+        monkeypatch.setattr(
+            gops, "push",
+            lambda path, remote="origin", branch="main":
+                calls.append((path, remote, branch)) or _FakeGitResult(True))
+
+        win = self._make_window()
+        current, error = win._push_branch_for("/tmp/repo")
+        assert current == "feature-x"
+        assert error is None
+        # Drive the real worker body synchronously. The worker resolves GLib
+        # from ui.window's module globals (the test_timer_tool patch idiom).
+        class _InlineGLib:
+            def idle_add(self, fn, *a):
+                fn(*a)
+                return 0
+        monkeypatch.setattr("ui.window.GLib", _InlineGLib())
+        win._push_worker("/tmp/repo", "feature-x")
+        assert calls == [("/tmp/repo", "origin", "feature-x")]

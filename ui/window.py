@@ -100,6 +100,13 @@ class MainWindow(Gtk.ApplicationWindow):
         self._branch_active_token: int | None = None  # token of in-flight worker (BUG #2)
         self._branch_request_path: str | None = None  # project path captured at schedule time (BUG #2)
 
+        # SPEC-68 §2.5: branch popover + push. Same monotonic-token guard as
+        # the branch refresh: a popover click whose request token has been
+        # superseded (project switched/closed meanwhile) is discarded.
+        self._branch_popover: object | None = None    # current Gtk.Popover (or None)
+        self._checkout_request_token: int = 0         # monotonic id per checkout request
+        self._push_dialog: object | None = None       # confirm dialog ref (dialog lifetime)
+
         # SPEC-52 timer scheduler state — armed GLib source id per timer id.
         self._timer_sources: dict[str, object] = {}
         self._timer_lock = threading.Lock()
@@ -162,6 +169,14 @@ class MainWindow(Gtk.ApplicationWindow):
         # branch, never at wiring time.
         self._main_content.set_on_connect_clicked(self._on_connect_clicked)
         self._main_content.set_on_stop_all_clicked(lambda: self._on_stop_all_clicked())
+        # SPEC-68 §2.5: branch popover + push confirm — both live here (the
+        # composition root), the view only forwards clicks.
+        self._main_content.set_on_branch_clicked(self._on_branch_clicked)
+        self._main_content.set_on_push_clicked(self._on_push_clicked)
+        # SPEC-68 §2.3 note: the file-tree and feed-handler Open callbacks
+        # are wired LATER — the file tree in _wire_projects (the panel is
+        # built there), the feed handler in _wire_feed (the handler is
+        # built there). _wire_chat runs before both exist.
         # SPEC-15 SP2 BUG#6: the connect pip must be honest BEFORE any
         # click — 'unconfigured' when no bridge config exists, else
         # 'disconnected'.
@@ -206,6 +221,9 @@ class MainWindow(Gtk.ApplicationWindow):
         self._file_tree_handler = file_tree_handler
         self._left_panel = left_panel
         self._left_panel.set_main_content(self._main_content)
+        # SPEC-68 §2.3: file-tree activation → read-only source view. The
+        # tree exists only now (_wire_chat ran before it did).
+        left_panel._file_tree.set_on_open_source(self._on_open_source)
 
         return left_panel
 
@@ -485,6 +503,8 @@ class MainWindow(Gtk.ApplicationWindow):
 
         # Wire feed bar — updates when project opens or members change
         self._main_content.set_on_project_settings_update(self._on_feed_bar_update)
+        # SPEC-68 §2.3: the FeedHandler is built in _wire_feed (after this
+        # point), so its Open→source-view callback is late-bound there.
 
         # SPEC-52: timer boot sweep runs when a project is opened (not at
         # window boot — the PM opens projects). _project_handler exists here,
@@ -536,6 +556,8 @@ class MainWindow(Gtk.ApplicationWindow):
             # at :387, BEFORE this site (:441).
             project_handler=self._project_handler,
         )
+        # SPEC-68 §2.3: feed Open action → read-only source view.
+        self._feed_handler.set_on_open_source(self._on_feed_open_source)
 
         # CrabWatch — filesystem watcher for project feed
         from ui.handlers.crabwatch_handler import CrabWatchHandler
@@ -2317,6 +2339,294 @@ class MainWindow(Gtk.ApplicationWindow):
         # a failed open and only then reaches this callback, so a failed open
         # is never written.
         self._save_ui_state_safely()
+
+    # ── Source view wiring (SPEC-68 §2.3) ───────────────────────────────
+
+    def _on_open_source(self, file_path: str) -> None:
+        """File-tree activation → read-only source view.
+
+        No active project → no-op (a tree is only populated with a project,
+        but stay defensive). The active path is resolved HERE so the file
+        tree stays path-only.
+        """
+        if self._project_handler is None:
+            return
+        project_path = self._project_handler.get_active_project_path()
+        if not project_path:
+            return
+        self._main_content.open_source(project_path, file_path)
+
+    def _on_feed_open_source(self, project_path: str, file_path: str) -> None:
+        """Feed Open action → read-only source view. The feed handler
+        resolves the project path (card metadata, else its project index);
+        this just forwards."""
+        self._main_content.open_source(project_path, file_path)
+
+    # ── Branch popover + checkout (SPEC-68 §2.5) ────────────────────────
+
+    def _on_branch_clicked(self, *args) -> None:
+        """Git: <branch> button clicked — list local branches in a popover.
+
+        list_local_branches runs on a daemon thread (git subprocess, never
+        the GTK thread); the result marshals back through GLib.idle_add and
+        is DISCARDED unless the project path is still the active one (same
+        staleness discipline as _on_branch_result).
+        """
+        if self._project_handler is None:
+            return
+        path = self._project_handler.get_active_project_path()
+        if not path:
+            return
+        t = threading.Thread(
+            target=self._branch_list_worker, args=(path,), daemon=True)
+        t.start()
+
+    def _branch_list_worker(self, path: str) -> None:
+        """Background worker: list_local_branches for the CAPTURED path,
+        then idle_add the result to the main thread."""
+        try:
+            from utils.git_ops import list_local_branches
+            result = list_local_branches(path)
+        except Exception as e:
+            from utils.git_ops import GitResult
+            result = GitResult(success=False, stdout="", error=str(e), sha=None)
+        GLib.idle_add(lambda: self._on_branch_list_result(path, result))
+
+    def _on_branch_list_result(self, path: str, result) -> None:
+        """GTK thread: build the branch popover IF the project is unchanged.
+
+        A stale list (project switched/closed while git ran) is dropped —
+        it would otherwise offer branches belonging to another repo.
+        """
+        if self._project_handler is None:
+            return
+        if self._project_handler.get_active_project_path() != path:
+            return
+        if not result.success:
+            self._on_command_text("", f"git: {result.error}")
+            return
+
+        # One popover, parented to the CURRENT bar's branch button. A
+        # second click closes the previous popover (popover takeover).
+        if self._branch_popover is not None:
+            try:
+                self._branch_popover.popdown()
+            except Exception:
+                pass
+            self._branch_popover = None
+
+        names = [
+            line.strip() for line in (result.stdout or "").splitlines()
+            if line.strip()
+        ]
+        branch_names = [n for n in names if n != "(detached HEAD)"]
+
+        popover = Gtk.Popover()
+        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        list_box.set_margin_top(6)
+        list_box.set_margin_bottom(6)
+        list_box.set_margin_start(6)
+        list_box.set_margin_end(6)
+        if not branch_names:
+            hint = Gtk.Label(label="(no local branches)")
+            hint.add_css_class("dim-label")
+            list_box.append(hint)
+        else:
+            for name in branch_names:
+                item = Gtk.Button(label=name)
+                item.set_has_frame(False)
+                item.connect("clicked", self._on_branch_item_clicked, name)
+                list_box.append(item)
+        popover.set_child(list_box)
+        parent = self._main_content.branch_button()
+        if parent is not None:
+            popover.set_parent(parent)
+        else:
+            popover.set_parent(self)
+        popover.set_position(Gtk.PositionType.BOTTOM)
+        self._branch_popover = popover
+        popover.present()
+
+    def _on_branch_item_clicked(self, _button, branch_name: str) -> None:
+        """Branch name clicked in the popover — checkout off the main thread.
+
+        The project path is captured NOW and re-verified on the main thread
+        in the result callback (the _on_branch_result precedent): a popover
+        left open across a project switch must never check out into the
+        OLD repo. `self._checkout_request_token` invalidates any in-flight
+        checkout when the result lands stale.
+        """
+        if self._project_handler is None:
+            return
+        path = self._project_handler.get_active_project_path()
+        if not path:
+            return
+        self._checkout_request_token += 1
+        token = self._checkout_request_token
+        t = threading.Thread(
+            target=self._checkout_branch_worker,
+            args=(token, path, branch_name),
+            daemon=True,
+        )
+        t.start()
+
+    def _checkout_branch_worker(self, token: int, path: str, branch_name: str) -> None:
+        """Background worker: checkout_branch for the CAPTURED path, then
+        idle_add the result."""
+        try:
+            from utils.git_ops import checkout_branch
+            result = checkout_branch(path, branch_name)
+        except Exception as e:
+            from utils.git_ops import GitResult
+            result = GitResult(success=False, stdout="", error=str(e), sha=None)
+        GLib.idle_add(lambda: self._on_checkout_result(token, path, branch_name, result))
+
+    def _on_checkout_result(self, token: int, path: str,
+                            branch_name: str, result) -> None:
+        """GTK thread: apply a checkout result IF still current.
+
+        Monotonic-token + active-identity checks BEFORE any state changes
+        (the _on_branch_result precedent): a stale click after a project
+        switch must not refresh the new project's bar as if it had checked
+        out into the old repo.
+        """
+        if token != self._checkout_request_token:
+            return
+        if self._project_handler is None:
+            return
+        current_path = self._project_handler.get_active_project_path()
+        if current_path != path:
+            return
+
+        if not result.success:
+            self._on_command_text("", f"git: {result.error}")
+            return
+
+        # Success — drop the popover, refresh the bar via the existing
+        # path-keyed branch refresh.
+        if self._branch_popover is not None:
+            try:
+                self._branch_popover.popdown()
+            except Exception:
+                pass
+            self._branch_popover = None
+
+        project_name = self._project_handler.get_active_project_name()
+        try:
+            members = self._project_handler.get_project_members(project_name)
+        except Exception:
+            members = []
+        self._schedule_branch_refresh(
+            project_name, len(members),
+            self._project_handler.get_solo_target(project_name),
+            None,
+        )
+
+    # ── Push (SPEC-68 §2.5) ─────────────────────────────────────────────
+
+    def _push_branch_for(self, path: str):
+        """Decision logic for push, GTK-free and dialog-free (R-68-8).
+
+        Resolves the current branch and refuses detached/failed HEAD.
+        Returns (current_branch, None) when push may proceed, or
+        (None, error_text) when it must abort. get_branch is subprocess
+        work but cheap and idempotent; the CALLER still runs the actual
+        push on a worker thread. Test seam: fake get_branch/push in
+        utils.git_ops to drive this without GTK.
+        """
+        try:
+            from utils.git_ops import get_branch
+            result = get_branch(path)
+        except Exception as e:
+            return None, str(e)
+        if not result.success:
+            return None, result.error or "could not resolve current branch"
+        current = (result.stdout or "").strip()
+        if not current or current == "(detached HEAD)":
+            return None, "cannot push: HEAD is detached"
+        return current, None
+
+    def _on_push_clicked(self, *args) -> None:
+        """Push button clicked — confirm dialog, mirroring
+        _on_stop_all_clicked's dialog/lifetime pattern exactly (one-shot
+        _dispatched guard, ref kept on self, present() to come forward).
+        """
+        if self._project_handler is None:
+            return
+        path = self._project_handler.get_active_project_path()
+        if not path:
+            return
+
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.NONE,
+            text="Push to origin?",
+            secondary_text=(
+                "Pushes the current branch's committed HEAD to origin. "
+                "Nothing is staged or committed by this action."
+            ),
+        )
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Push", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+
+        _dispatched = [False]
+
+        def _on_response(_dialog, response):
+            if _dispatched[0]:
+                return
+            _dispatched[0] = True
+            try:
+                if response == Gtk.ResponseType.OK:
+                    # Re-resolve the path at confirm time: the user may
+                    # have switched projects while the dialog sat open.
+                    confirm_path = self._project_handler.get_active_project_path() \
+                        if self._project_handler else None
+                    if confirm_path:
+                        self._start_push(confirm_path)
+            finally:
+                self._push_dialog = None
+                _dialog.close()
+
+        dialog.connect("response", _on_response)
+        self._push_dialog = dialog
+        dialog.present()
+
+    def _start_push(self, path: str) -> None:
+        """Resolve the branch, then run push(path, "origin", branch) on a
+        worker thread. NEVER calls push on the main thread; a detached or
+        failed branch aborts with the error text and push is not called."""
+        current, error = self._push_branch_for(path)
+        if current is None:
+            # R-68-8: detached or failed get_branch → surface WHY, never push.
+            self._on_command_text("", f"git: {error}")
+            return
+        t = threading.Thread(
+            target=self._push_worker, args=(path, current), daemon=True)
+        t.start()
+
+    def _push_worker(self, path: str, current: str) -> None:
+        """Background worker: push(path, remote="origin", branch=current),
+        then idle_add the result. push NEVER runs on the main thread."""
+        try:
+            from utils.git_ops import push
+            result = push(path, remote="origin", branch=current)
+        except Exception as e:
+            from utils.git_ops import GitResult
+            result = GitResult(success=False, stdout="", error=str(e), sha=None)
+        GLib.idle_add(lambda: self._on_push_result(path, current, result))
+
+    def _on_push_result(self, path: str, current: str, result) -> None:
+        """GTK thread: surface the push outcome. The path/branch are the
+        CAPTURED pair the worker pushed — no staleness check on purpose:
+        the push already happened, so the status must report it even if
+        the user has since switched projects."""
+        if result.success:
+            self._on_command_text("", f"Pushed to origin/{current}")
+        else:
+            self._on_command_text("", f"git: {result.error}")
 
     def _on_project_created_system_bubble(self, name: str, path: str) -> None:
         """Render the project-created System bubble (composition-root side).

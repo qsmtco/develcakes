@@ -457,3 +457,65 @@ def status_porcelain(project_path: str) -> dict[str, str]:
         return status_map
     except Exception:
         return {}
+
+
+# SPEC-68 §2.5 — branch names accepted by checkout_branch. A single token of
+# letters, digits, dot, underscore, slash. Anything else (spaces, shell
+# metacharacters, option-leading names, '..') is refused BEFORE git is called.
+_BRANCH_NAME_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def list_local_branches(project_path: str) -> GitResult:
+    """List local branch names (SPEC-68 §2.5 feature 8).
+
+    stdout is newline-separated branch names (order as GitPython yields
+    them — the active branch typically first). When HEAD is detached, the
+    first line is "(detached HEAD)" followed by the branch names, mirroring
+    get_branch's sentinel so the popover can skip it. Exception (non-repo,
+    corrupt repo) -> success=False with _safe_error.
+    """
+    try:
+        repo = gitpython.Repo(project_path)
+        names = [head.name for head in repo.heads]
+        lines: list[str] = []
+        if repo.head.is_detached:
+            lines.append("(detached HEAD)")
+        lines.extend(names)
+        return GitResult(success=True, stdout="\n".join(lines), error="", sha=None)
+    except Exception as e:
+        return GitResult(success=False, stdout="", error=_safe_error(e), sha=None)
+
+
+def checkout_branch(project_path: str, branch: str) -> GitResult:
+    """Checkout a local branch by name (SPEC-68 §2.5 feature 8).
+
+    Refuse (success=False, no git call) when branch is not a single token
+    matching ^[A-Za-z0-9._/-]+$, contains "..", or when
+    status_porcelain(project_path) is non-empty (dirty tree). A
+    status_porcelain failure is returned as that error without checking out.
+    Otherwise repo.git.checkout(branch); Exception -> _safe_error.
+    """
+    if (not isinstance(branch, str) or not branch
+            or not _BRANCH_NAME_RE.match(branch) or branch.startswith("-")):
+        # Leading '-' is rejected beyond the spec regex: git would otherwise
+        # parse the name as an option ("git checkout -f" = force checkout).
+        return GitResult(
+            success=False, stdout="", error="invalid branch name", sha=None)
+    if ".." in branch:
+        return GitResult(
+            success=False, stdout="", error="invalid branch name", sha=None)
+    try:
+        dirty = status_porcelain(project_path)
+    except Exception as e:
+        # Cannot prove the tree clean — refuse without touching git state.
+        return GitResult(success=False, stdout="", error=_safe_error(e), sha=None)
+    if dirty:
+        return GitResult(
+            success=False, stdout="",
+            error="working tree has uncommitted changes", sha=None)
+    try:
+        repo = gitpython.Repo(project_path)
+        repo.git.checkout(branch)
+        return GitResult(success=True, stdout=f"Switched to {branch}", error="", sha=None)
+    except Exception as e:
+        return GitResult(success=False, stdout="", error=_safe_error(e), sha=None)

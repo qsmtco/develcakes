@@ -328,6 +328,12 @@ def _actions(card: FeedCardData, meta: dict, card_id: str) -> str:
     if not FeedCardData.is_actionable(card.card_type, meta):
         return ""
     review = _button("review", "Review", card_id, css_class="feed-btn-review")
+    # SPEC-68 §2.3: a read-only source view opens from the feed too — an
+    # Open button when the card carries a file path. Neutral review-button
+    # styling; no new CSS.
+    file_path = card.file_path if isinstance(card.file_path, str) else ""
+    if file_path:
+        review += _button("open", "Open", card_id, css_class="feed-btn-review")
     if card.accepted is not None:
         return f'<div class="feed-card-actions">{review}</div>'
     if meta.get("needs_approval"):

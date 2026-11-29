@@ -187,6 +187,18 @@ class FeedHandler(
         # warning dialog. See _emit_auto_accept_level_changed.
         self._on_auto_accept_level_changed: Callable[[str], None] | None = None
 
+        # SPEC-68 §2.3: feed Open button → source view. cb(project_path,
+        # file_path). Wired by window; None (unwired tests) makes "open" a no-op.
+        self._on_open_source: Callable[[str, str], None] | None = None
+
+    def set_on_open_source(self, cb) -> None:
+        """Late-bind the source-view open callback (SPEC-68 §2.3).
+
+        cb(project_path: str, file_path: str). Called from on_feed_action for
+        the "open" action; never accepts or rejects the card. None clears.
+        """
+        self._on_open_source = cb
+
     def set_card_added_callback(self, callback) -> None:
         """Late-bind the card-added observer. Overrides the ctor arg when
         called; None clears.
@@ -1138,6 +1150,18 @@ class FeedHandler(
                 self.handle_approve_exec(card_id, False)
             else:
                 self.handle_reject(card_id)
+            return
+        if action == "open":
+            # SPEC-68 §2.3: open the card's file in the read-only source view.
+            # Never accepts or rejects. Same project-path resolution as
+            # handle_accept: the card's metadata project_path, else the
+            # handler's project_paths index. Unknown card ids never reach
+            # here (the guard above), and an unwired callback is a no-op.
+            project_path = (card.metadata or {}).get("project_path", "") \
+                or self._project_paths.get(card.project_name, "")
+            file_path = card.file_path if isinstance(card.file_path, str) else ""
+            if project_path and file_path and self._on_open_source is not None:
+                self._on_open_source(project_path, file_path)
             return
 
     def _update_card_visual(self, card_id: str, accepted: bool) -> None:

@@ -61,8 +61,58 @@ def convert_messages_for_anthropic(messages: list[dict]) -> list[dict]:
                 }],
             })
         else:
-            api_messages.append(msg)
+            content = msg.get("content")
+            if isinstance(content, list):
+                # SPEC-68 §2.4: a list content arrives from
+                # agent/llm/images.py in OpenAI shape. Map the parts this
+                # provider understands; a part with no mapping is skipped
+                # rather than forwarded as an unknown block type.
+                blocks: list[dict] = []
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    ptype = part.get("type")
+                    if ptype == "text":
+                        text = part.get("text")
+                        if isinstance(text, str):
+                            blocks.append({"type": "text", "text": text})
+                    elif ptype == "image_url":
+                        block = _anthropic_image_block(part)
+                        if block is not None:
+                            blocks.append(block)
+                if blocks:
+                    api_messages.append({"role": role, "content": blocks})
+                else:
+                    api_messages.append({"role": role, "content": ""})
+            else:
+                api_messages.append(msg)
     return api_messages
+
+
+def _anthropic_image_block(part: dict) -> dict | None:
+    """Map one OpenAI image_url part to an Anthropic base64 image block.
+
+    Only `data:image/...` URIs are accepted — Anthropic needs inline bytes,
+    and a remote http(s) URL would be a fetch the caller never approved
+    (SPEC-68 scope: local fences only). Returns None for anything else so the
+    part is skipped, never forwarded malformed. No json.loads on the URI: the
+    payload after the first comma IS the base64 body.
+    """
+    image_url = part.get("image_url")
+    if not isinstance(image_url, dict):
+        return None
+    url = image_url.get("url")
+    if not isinstance(url, str) or not url.startswith("data:image/") or "," not in url:
+        return None
+    header, b64 = url.split(",", 1)
+    # header is "data:image/png;base64" → media type between "data:" and ";"
+    media_type = header[len("data:"):].split(";", 1)[0].strip()
+    if not media_type or not b64:
+        return None
+    return {
+        "type": "image",
+        "source": {"type": "base64", "media_type": media_type, "data": b64},
+    }
 
 
 def _tool_call_ids(message: dict) -> list[str]:

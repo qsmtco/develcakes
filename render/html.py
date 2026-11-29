@@ -22,12 +22,14 @@
 #
 # Pure functions; zero UI imports.
 
-import base64
 import html
 import os
 import re
 
 from render.syntax_html import highlight_html
+from utils.image_paths import read_image_data_uri
+from utils.image_paths import _IMAGE_EXTS as _image_paths_IMAGE_EXTS
+from utils.image_paths import _MAX_IMAGE_BYTES as _image_paths_MAX_IMAGE_BYTES
 
 _CODE_PLACEHOLDER_RE = re.compile(r"\x00CODE(\d+)\x00")
 _ANCHOR_PLACEHOLDER_RE = re.compile(r"\x00ANCHOR(\d+)\x00")
@@ -58,45 +60,28 @@ _ALLOWED_LINK_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 _BULLET_RE = re.compile(r"^\s*[-*]\s+(.*)$")
 _ORDERED_RE = re.compile(r"^\s*\d+[.)]\s+(.*)$")
 
-# SPEC-20: the local-image fence. The path is the fence body; the tag is
-# `image` (the SAME tag the Pango path already honours).
-_IMAGE_EXTS: dict[str, str] = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-}
-_MAX_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB — a 6 MB PNG ≈ 8 MB base64 body
+# SPEC-20 / SPEC-68 §2.4: the local-image fence. The path is the fence body;
+# the tag is `image` (the SAME tag the Pango path already honours).
+# The RULE (extensions, 8 MiB cap, allowed roots, fail-closed) is defined ONCE
+# in utils/image_paths.py; these two names are the display-side aliases of that
+# module's constants — imported, not duplicated, so the chat surface and the
+# model wire path cannot drift. _MAX_IMAGE_BYTES stays a module global here
+# because tests/test_render_html.py monkeypatches it fast to prove the cap;
+# _local_image_uri() re-reads it at call time, so the patch still takes effect.
+_IMAGE_EXTS = _image_paths_IMAGE_EXTS
+_MAX_IMAGE_BYTES = _image_paths_MAX_IMAGE_BYTES
 
 
 def _local_image_uri(path: str) -> str | None:
-    """SPEC-20: resolve a fence-supplied path to an inline `data:` URI.
+    """SPEC-20 / SPEC-68 §2.4: the display path's view of the ONE image rule.
 
-    Returns None (the caller drops the segment) when the path is empty, not a
-    regular file, outside the LOW-7 allowed roots, has a non-image extension,
-    or exceeds `_MAX_IMAGE_BYTES`. NEVER raises — fail-closed on any error.
+    A thin delegate — the policy (extensions, cap, allowed roots,
+    fail-closed) lives in utils.image_paths.read_image_data_uri so the chat
+    surface and the model wire path cannot drift apart. This module's
+    `_MAX_IMAGE_BYTES` is passed through as the cap so the existing
+    monkeypatch-based tests keep their meaning.
     """
-    try:
-        if not path:
-            return None
-        candidate = os.path.expanduser(path.strip())
-        from utils.image_paths import is_path_in_allowed_roots
-        if not is_path_in_allowed_roots(candidate):
-            return None
-        if not os.path.isfile(candidate):
-            return None
-        ext = os.path.splitext(candidate)[1].lower()
-        mime = _IMAGE_EXTS.get(ext)
-        if mime is None:
-            return None
-        if os.path.getsize(candidate) > _MAX_IMAGE_BYTES:
-            return None
-        with open(candidate, "rb") as fh:
-            raw = fh.read()
-        return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
-    except Exception:  # noqa: BLE001 — fail-closed: a broken image must never break a message
-        return None
+    return read_image_data_uri(path, max_bytes=_MAX_IMAGE_BYTES)
 
 
 def _link_scheme_ok(url: str) -> bool:
