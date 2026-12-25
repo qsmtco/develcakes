@@ -47,6 +47,11 @@ from agent.callbacks import (
     OnTurnStart,
 )
 from agent.enforcement import check as _enforcement_check
+from agent.prose_lint import (
+    check_prose,
+    load_prose_config,
+    prose_gate_decision,
+)
 from agent.tool_middleware import (
     EnforcementMiddleware,
     StuckDetectionMiddleware,
@@ -726,6 +731,12 @@ class AgentRuntime:
         # See SPEC-CONTEXT-BLOAT-PHASE-3.md §2.3 (BUG #4 fix).
         self._pending_stuck_messages: dict[str, list[str]] = {}
 
+        # SPEC-69: per-turn prose-gate retry budget. Session-keyed like
+        # _pending_stuck_messages (the retry injection rides that same
+        # transient channel); reset at _run_loop entry so the budget is
+        # per turn (ruling 1).
+        self._prose_retries: dict[str, int] = {}
+
         # SPEC-60: per-session tool-error tally for the iteration judge.
         # Session-keyed (same pattern as _pending_stuck_messages) because the
         # increment site lives in _execute_tool_batch, not _run_loop.
@@ -876,6 +887,52 @@ class AgentRuntime:
             self._GLib.idle_add(inner)
         else:
             inner()
+
+    def _prose_gate(
+        self, session_key: str, text: str, meta: dict, *, allow_retry: bool = True,
+    ) -> tuple[str, bool]:
+        """SPEC-69: run the prose checker over a candidate final reply.
+
+        Returns ``(final_text, should_retry)``. Thin: all policy lives
+        in ``agent.prose_lint``; the runtime owns the retry counter
+        and the injection through ``_pending_stuck_messages``.
+
+        - "pass"  -> return the text unchanged (soft-only results are
+          still recorded into ``meta`` for the feed card).
+        - "retry" -> append the correction text to the pending channel
+          and return ``should_retry=True``; the caller increments the
+          counter and ``continue``s WITHOUT terminating the turn.
+        - "flag" (or the hard-cap close path, ``allow_retry=False``)
+          -> record violations in ``meta`` and deliver the text. The
+          text is NEVER truncated (PM ruling 2).
+
+        Never raises: a checker exception logs and returns the
+        original text with ``should_retry=False`` — the gate must
+        never be able to lose a turn (R-69-8).
+        """
+        try:
+            config = load_prose_config()
+            result = check_prose(text, config)
+            retries_used = self._prose_retries.get(session_key, 0)
+            decision = prose_gate_decision(result, retries_used, config)
+            if decision == "retry" and allow_retry:
+                self._pending_stuck_messages.setdefault(
+                    session_key, []
+                ).append(result.correction_text())
+                return text, True
+            if result.violations:
+                meta["prose_violations"] = [
+                    v.rule for v in result.violations
+                ]
+                meta["prose_char_count"] = result.char_count
+                meta["prose_details"] = [v.detail for v in result.violations]
+            return text, False
+        except Exception:
+            logger.exception(
+                "SPEC-69 prose gate failed for %s; delivering original text",
+                session_key,
+            )
+            return text, False
 
     def _dispatch_enforcement_status(
         self, session_key: str, tool_name: str, status: dict
@@ -2017,6 +2074,9 @@ class AgentRuntime:
         # finally block at the end of this function.
         with self._lock:
             self._active_loops.add(session_key)
+        # SPEC-69: per-turn prose retry budget — reset at turn entry so
+        # a retry spent on a previous turn never carries over (R-69-6).
+        self._prose_retries.pop(session_key, None)
         # Turn state machine (SPEC-RUNTIME-TERMINAL-PATH-CONSOLIDATION §2.2
         # Edit F): register the active turn_token for this session and init
         # the per-turn state to RUNNING. This happens BEFORE the
@@ -2431,7 +2491,7 @@ class AgentRuntime:
                                     "completing turn with accumulated text (len=%d)",
                                     session_key, len(turn_text_segments), len(combined_text),
                                 )
-                                conv.add_assistant_message("[completed after tool execution]", [])
+                                _prose_empty_persisted = conv.add_assistant_message("[completed after tool execution]", [])
                                 limit_result = self._check_and_stop_on_limit(session_key, conv)
                                 if limit_result is not None:
                                     stopped_reason, reason_msg = limit_result
@@ -2452,6 +2512,34 @@ class AgentRuntime:
                                 }
                                 if turn_output_truncated:
                                     empty_followup_meta["output_truncated"] = True
+                                # SPEC-69 gate (empty-followup seam):
+                                # retry once via _pending_stuck_messages.
+                                # Superseded text is excluded from the
+                                # delivered text by clearing
+                                # turn_text_segments, and from the
+                                # persisted final message by removing the
+                                # placeholder captured above. The earlier
+                                # tool-call assistant messages stay in the
+                                # transcript, so normalize_tool_history
+                                # pairing with their tool results is intact.
+                                combined_text, _prose_retry = self._prose_gate(
+                                    session_key, combined_text,
+                                    empty_followup_meta,
+                                )
+                                if _prose_retry:
+                                    self._prose_retries[session_key] = (
+                                        self._prose_retries.get(session_key, 0) + 1
+                                    )
+                                    turn_text_segments.clear()
+                                    try:
+                                        conv.messages.remove(_prose_empty_persisted)
+                                    except ValueError:
+                                        logger.warning(
+                                            "[prose-gate] superseded placeholder for %s "
+                                            "already absent from transcript",
+                                            session_key,
+                                        )
+                                    continue
                                 self._terminate_turn(TurnResult(
                                     status=TurnStatus.COMPLETED,
                                     session_key=session_key,
@@ -2579,7 +2667,12 @@ class AgentRuntime:
 
                         logger.debug("[tool-loop] sk=%s text-only response, dispatching on_response_complete len=%d",
                                      session_key, len(text_content or ""))
-                        conv.add_assistant_message(text_content, [])
+                        # SPEC-69: keep the persisted Message so a prose
+                        # retry can remove exactly this superseded reply
+                        # (see the gate call below).
+                        _prose_persisted_msg = conv.add_assistant_message(
+                            text_content, []
+                        )
                         # Phase 2b Edit D.4: _check_and_stop_on_limit is now a
                         # pure predicate (Edit Q). If a limit is hit, terminate
                         # FAILED; otherwise terminate COMPLETED. The dispatch
@@ -2614,6 +2707,32 @@ class AgentRuntime:
                         }
                         if turn_output_truncated:
                             completed_meta["output_truncated"] = True
+                        # SPEC-69 gate (primary seam): a hard violation
+                        # retries ONCE via _pending_stuck_messages and
+                        # continues WITHOUT terminating. The superseded
+                        # reply is removed from the persisted transcript
+                        # by identity and the segment list is cleared,
+                        # so the retried iteration delivers the corrected
+                        # reply only. Safe here: this persisted message
+                        # carries no tool_calls, so removing it cannot
+                        # break normalize_tool_history pairing.
+                        final_turn_text, _prose_retry = self._prose_gate(
+                            session_key, final_turn_text, completed_meta,
+                        )
+                        if _prose_retry:
+                            self._prose_retries[session_key] = (
+                                self._prose_retries.get(session_key, 0) + 1
+                            )
+                            turn_text_segments.clear()
+                            try:
+                                conv.messages.remove(_prose_persisted_msg)
+                            except ValueError:
+                                logger.warning(
+                                    "[prose-gate] superseded message for %s "
+                                    "already absent from transcript",
+                                    session_key,
+                                )
+                            continue
                         self._terminate_turn(TurnResult(
                             status=TurnStatus.COMPLETED,
                             session_key=session_key,
@@ -4146,6 +4265,11 @@ class AgentRuntime:
         meta: dict = {"reason": reason, "iterations": iteration, "grants": grants_used}
         if output_truncated:
             meta["output_truncated"] = True
+        # SPEC-69 gate (hard-cap/judge close): FLAG ONLY, never a retry
+        # (this path closes the loop by design) and never truncation.
+        final_text, _ = self._prose_gate(
+            session_key, final_text, meta, allow_retry=False,
+        )
         self._terminate_turn(TurnResult(
             status=TurnStatus.COMPLETED,
             session_key=session_key,

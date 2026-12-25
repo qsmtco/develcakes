@@ -39,6 +39,7 @@ import pytest
 from agent.callbacks import OnError
 from agent.runtime import CANCEL_MESSAGE, AgentRuntime, TurnStatus
 from models.conversation import Message, MessageRole
+from models.feed_card import FeedCardData
 from ui.handlers.agent_runtime_handler import AgentRuntimeHandler
 from utils.config import get_config_dir
 
@@ -755,3 +756,148 @@ class TestFailedTurnPersistence:
         assert [m["role"] for m in data["messages"]] == ["user", "user"]
         assert data["messages"][-1]["content"] == "hello"
         rt.stop()
+
+
+# ── SPEC-69 Wave 2 — prose-violation feed card (ARH, §2.4) ────────────────
+#
+# The completion callback carries only (session_key, text); TurnResult
+# metadata never reaches it. The card path reads the terminal result back
+# via get_last_turn_result(). These tests exercise that seam with a fake
+# runtime holding one terminal result, driving the PUBLIC
+# _on_response_complete entry (no GLib → inline _do_response_complete,
+# whose _crh is None here, so it returns right after the ended/completed
+# bookkeeping) — the same headless idiom as TestDoErrorFeedCard above.
+
+
+class _FakeTurnResult:
+    """Duck-typed TurnResult stand-in for the prose-card seam."""
+
+    def __init__(self, metadata, status="completed"):
+        self.metadata = metadata
+        self.status = status  # plain str — the duck-typed guard accepts it
+        self.text = ""
+
+
+class _FakeRuntimeWithResult:
+    """Minimal runtime: get_conversation + get_last_turn_result."""
+
+    def __init__(self, session_key, result):
+        self._session_key = session_key
+        self._result = result
+
+    def get_conversation(self, session_key):
+        return object() if session_key == self._session_key else None
+
+    def get_last_turn_result(self, session_key):
+        return self._result if session_key == self._session_key else None
+
+
+def _make_prose_handler(feed, metadata, session_key="agent:coder"):
+    """ARH with a recording feed handler and one fake runtime whose
+    terminal result carries ``metadata`` (None → result is None)."""
+    h = _make_handler(feed)
+    result = None if metadata is None else _FakeTurnResult(metadata)
+    h._runtimes["Coder"] = _FakeRuntimeWithResult(session_key, result)
+    return h
+
+
+class TestProseLintFeedCard:
+    """SPEC-69 §2.4: exactly one non-actionable card iff violations present."""
+
+    def test_present_posts_exactly_one_non_actionable_card(self):
+        feed = _RecordingFeedHandler()
+        h = _make_prose_handler(feed, {
+            "prose_violations": ["over_limit", "sentence_length"],
+            "prose_char_count": 1200,
+        })
+        h._on_response_complete("agent:coder", "long answer")
+
+        assert len(feed.cards) == 1
+        card = feed.cards[0]
+        assert isinstance(card, FeedCardData)
+        assert card.card_type == "agent_action"
+        assert card.title == "Prose lint: 2 violation(s)"
+        assert card.file_path is None
+        assert not (card.metadata or {}).get("needs_approval")
+        assert FeedCardData.is_actionable(card.card_type, card.metadata) is False
+        assert FeedCardData.is_informational(card.card_type, card.metadata) is True
+        assert "over_limit" in card.body
+        assert "sentence_length" in card.body
+        assert "1200" in card.body
+
+    def test_absent_and_empty_post_zero_cards(self):
+        for metadata in ({}, {"prose_violations": []}):
+            feed = _RecordingFeedHandler()
+            h = _make_prose_handler(feed, metadata)
+            h._on_response_complete("agent:coder", "clean answer")
+            assert feed.cards == []
+
+    def test_hard_rules_sort_first_in_body(self):
+        feed = _RecordingFeedHandler()
+        h = _make_prose_handler(feed, {
+            "prose_violations": ["sentence_length", "non_english", "over_limit"],
+            "prose_char_count": 42,
+        })
+        h._on_response_complete("agent:coder", "mixed answer")
+
+        assert len(feed.cards) == 1
+        body_lines = [line for line in feed.cards[0].body.splitlines()
+                      if line.startswith("- ")]
+        assert body_lines[0] == "- non_english"
+        assert body_lines[1] == "- over_limit"
+        assert body_lines[2] == "- sentence_length"
+
+    def test_none_metadata_and_missing_result_post_zero_no_exception(self):
+        # metadata=None on the result …
+        feed = _RecordingFeedHandler()
+        h = _make_prose_handler(feed, None)
+        # _make_prose_handler(None) → result None; swap in a metadata=None one.
+        h._runtimes["Coder"] = _FakeRuntimeWithResult(
+            "agent:coder", _FakeTurnResult(None))
+        h._on_response_complete("agent:coder", "anything")
+        assert feed.cards == []
+
+        # … and no terminal result at all.
+        feed2 = _RecordingFeedHandler()
+        h2 = _make_prose_handler(feed2, None)
+        h2._on_response_complete("agent:coder", "anything")
+        assert feed2.cards == []
+
+    def test_details_in_body_and_character_cap(self):
+        feed = _RecordingFeedHandler()
+        violations = [f"rule_{i}" for i in range(30)] + ["over_limit"]
+        details = ["detail line " + "x" * 500 for _ in range(30)]
+        h = _make_prose_handler(feed, {
+            "prose_violations": violations,
+            "prose_char_count": 12345,
+            "prose_details": details,
+        })
+        h._on_response_complete("agent:coder", "verbose answer")
+
+        assert len(feed.cards) == 1
+        card = feed.cards[0]
+        assert card.title == "Prose lint: 31 violation(s)"
+        assert len(card.body) <= 2000
+        assert card.body.startswith("- over_limit")
+        assert "… and 19 more" in card.body
+
+    def test_duplicate_completion_posts_once(self):
+        feed = _RecordingFeedHandler()
+        h = _make_prose_handler(feed, {
+            "prose_violations": ["over_limit"],
+            "prose_char_count": 1001,
+        })
+        h._on_response_complete("agent:coder", "first")
+        h._on_response_complete("agent:coder", "first")
+        assert len(feed.cards) == 1
+
+    def test_no_feed_handler_and_no_runtime_post_zero(self):
+        # No feed handler wired → nothing (and no exception).
+        h = _make_prose_handler(None, {"prose_violations": ["over_limit"]})
+        h._on_response_complete("agent:coder", "quiet")
+
+        # Feed handler wired but no runtime holds the session → nothing.
+        feed = _RecordingFeedHandler()
+        h2 = _make_handler(feed)
+        h2._on_response_complete("agent:coder", "quiet")
+        assert feed.cards == []

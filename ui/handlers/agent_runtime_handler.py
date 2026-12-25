@@ -47,6 +47,70 @@ _ROOT_KEYS = frozenset({
     "agent:debugger",
 })
 
+# SPEC-69 §2.4: prose-lint rules that gate delivery (hard class). The card
+# lists these first; everything else is soft (card-flagged only). Stable
+# list owned by agent/prose_lint.py — duplicated here as data, not imported,
+# so the card path has no dependency on the checker module.
+_PROSE_HARD_RULES = frozenset({"over_limit", "non_english"})
+
+# SPEC-69 §2.4: body caps so one card stays readable. The checker already
+# caps reported violations at agent/prose_lint MAX_REPORTED_VIOLATIONS; this
+# is the card-side bound (a foreign/absent checker must not flood the feed).
+_PROSE_CARD_MAX_VIOLATIONS = 12
+_PROSE_CARD_MAX_BODY_CHARS = 2000
+
+
+def _prose_ordered_violations(violations) -> list[str]:
+    """Rule-name strings with hard-class rules first (SPEC-69 §2.4).
+
+    Stable within each class: hard rules keep their input order, then soft
+    rules keep theirs. Non-string entries are stringified; blank entries
+    dropped. Returns the de-duplicated ordered list (first occurrence wins).
+    """
+    ordered: list[str] = []
+    seen: set[str] = set()
+    names: list[str] = []
+    for value in violations:
+        name = value if isinstance(value, str) else str(value)
+        name = name.strip()
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
+    ordered.extend(name for name in names if name in _PROSE_HARD_RULES)
+    ordered.extend(name for name in names if name not in _PROSE_HARD_RULES)
+    return ordered
+
+
+def _prose_card_body(ordered: list[str], total: int, metadata: dict) -> str:
+    """Card body: ordered violation lines + detail lines + char count (SPEC-69 §2.4).
+
+    Capped for readability: at most _PROSE_CARD_MAX_VIOLATIONS violation
+    lines, details trimmed to the remaining headroom, and the whole body
+    hard-capped at _PROSE_CARD_MAX_BODY_CHARS. ``metadata["prose_details"]``,
+    when present as a list of strings, is appended after the rule names
+    (Wave 1's per-violation detail strings, in checker order).
+    """
+    lines: list[str] = []
+    shown = ordered[:_PROSE_CARD_MAX_VIOLATIONS]
+    lines.extend(f"- {name}" for name in shown)
+    hidden = total - len(shown)
+    if hidden > 0:
+        lines.append(f"- … and {hidden} more")
+    details = metadata.get("prose_details") if isinstance(metadata, dict) else None
+    if isinstance(details, list):
+        for detail in details[:_PROSE_CARD_MAX_VIOLATIONS]:
+            text = detail if isinstance(detail, str) else str(detail)
+            text = text.strip()
+            if text:
+                lines.append(text)
+    char_count = metadata.get("prose_char_count") if isinstance(metadata, dict) else None
+    if isinstance(char_count, int) and not isinstance(char_count, bool):
+        lines.append(f"Char count: {char_count}")
+    body = "\n".join(lines)
+    if len(body) > _PROSE_CARD_MAX_BODY_CHARS:
+        body = body[: _PROSE_CARD_MAX_BODY_CHARS - 1].rstrip() + "…"
+    return body
+
 
 class AgentRuntimeHandler(
     RuntimeSessionMixin,
@@ -244,6 +308,14 @@ class AgentRuntimeHandler(
         self._last_warning_pct: dict[str, float] = {}
         self._first_compaction_seen: dict[str, bool] = {}
         self._on_token_breakdown_extra: Callable | None = None
+
+        # SPEC-69 §2.4: session_key → id(TurnResult) of the terminal result
+        # for which a prose-lint card was already posted. The completion
+        # callback carries only (session_key, text) — TurnResult.metadata
+        # never reaches it — so the card path reads the terminal result back
+        # via get_last_turn_result(); this stamp makes "exactly one card per
+        # completed turn" hold even if the completion is delivered twice.
+        self._prose_card_posted: dict[str, int] = {}
 
     def set_on_agent_start(self, cb: Callable[[str], None]) -> None:
         """Set callback fired when a local agent starts processing. Signature: cb(session_key)."""
@@ -1726,10 +1798,124 @@ class AgentRuntimeHandler(
         AgentRuntime response complete callback.
         → End streaming and render the final text bubble.
         """
+        # SPEC-69 §2.4: informational prose-lint card for a flagged COMPLETED
+        # turn. Posted here (not in _do_response_complete) because this is
+        # the AgentRuntime callback entry in the named file, and because it
+        # must fire even when the render path early-returns. Best-effort:
+        # a card failure must never break completion (_prose_gate precedent —
+        # the gate can never lose a turn; likewise the card).
+        try:
+            self._maybe_post_prose_card(session_key, _turn_token)
+        except Exception:
+            logger.exception(
+                "prose-lint card failed for %s; completion continues",
+                session_key,
+            )
         if self._GLib is not None:
             self._GLib.idle_add(self._do_response_complete, session_key, text, _turn_token)
         else:
             self._do_response_complete(session_key, text, _turn_token)
+
+    # ── SPEC-69 §2.4: prose-violation feed card ────────────────────────────
+
+    def _maybe_post_prose_card(self, session_key: str, _turn_token: object = None) -> None:
+        """Post ONE informational prose-lint card iff the just-completed turn
+        flagged violations; post NOTHING otherwise.
+
+        Contract (SPEC-69 §2.3/§2.4): a COMPLETED TurnResult may carry
+        ``metadata["prose_violations"]`` (list of rule-name strings),
+        ``metadata["prose_char_count"]`` (int) and optionally
+        ``metadata["prose_details"]``. The completion callback — like every
+        AgentRuntime callback — carries only (session_key, text); metadata
+        never reaches it (_terminate_turn dispatches text only). The
+        terminal result is therefore read back via
+        ``get_last_turn_result()`` ("Used by the handler for observability").
+
+        Guards, in order:
+        - No feed handler wired → nothing (cards are best-effort; window.py
+          wires set_feed_handler at startup).
+        - Stale completion: a non-None token that is not the handler's
+          current token for the session is dropped, mirroring the
+          _do_response_complete guard — a late dispatch must not re-flag
+          the NEXT turn's result.
+        - The runtime's active-token result must be COMPLETED and carry a
+          non-empty list under prose_violations; absent/empty/None
+          metadata or a non-list value → nothing, no exception.
+        - Dedup: id(result) is stamped in _prose_card_posted BEFORE posting,
+          so a doubly-delivered completion posts exactly once per turn.
+
+        The card is informational by construction: type ``agent_action``
+        with NO file_path and NO needs_approval/accept/reject metadata —
+        FeedCardData.is_informational() returns True for it, so it never
+        becomes actionable.
+        """
+        if self._fh is None:
+            return
+        if _turn_token is not None:
+            current_token = getattr(self, "_turn_tokens", {}).get(session_key)
+            if _turn_token is not current_token:
+                logger.debug(
+                    "_maybe_post_prose_card: stale completion for %s "
+                    "(token mismatch), skipping prose card",
+                    session_key,
+                )
+                return
+        agent_def = self._agents.get(session_key)
+        runtime = self._get_runtime_for_session(session_key, agent_def)
+        if runtime is None:
+            return
+        getter = getattr(runtime, "get_last_turn_result", None)
+        if not callable(getter):
+            return
+        result = getter(session_key)
+        if result is None:
+            return
+        # Defensive status check: completed-only by spec. Duck-typed so a
+        # fake result without a .status still works, and so this module
+        # needs no import of agent.runtime (no import cycle risk).
+        status = getattr(result, "status", None)
+        if status is not None and getattr(status, "value", status) != "completed":
+            return
+        metadata = getattr(result, "metadata", None)
+        if not isinstance(metadata, dict):
+            return
+        violations = metadata.get("prose_violations")
+        if not isinstance(violations, list) or not violations:
+            return
+
+        posted = getattr(self, "_prose_card_posted", None)
+        if posted is None:
+            return
+        result_id = id(result)
+        if posted.get(session_key) == result_id:
+            return
+        posted[session_key] = result_id
+
+        ordered = _prose_ordered_violations(violations)
+        if not ordered:
+            return
+        body = _prose_card_body(ordered, len(violations), metadata)
+        project_name = self._active_project[0] if self._active_project else "(none)"
+        author = self.get_agent_name_for_session(session_key) or "Agent"
+        card = FeedCardData(
+            card_type="agent_action",
+            source="agent",
+            title=f"Prose lint: {len(violations)} violation(s)",
+            body=body,
+            author=author,
+            timestamp=datetime.now(timezone.utc),
+            project_name=project_name,
+            metadata={
+                "kind": "prose_lint",
+                "session_key": session_key,
+                "prose_violations": list(violations),
+            },
+        )
+        self._fh.add_card(card)
+        logger.info(
+            "prose-lint card posted for %s: %d violation(s), char_count=%s",
+            session_key, len(violations), metadata.get("prose_char_count"),
+        )
 
     def _on_token_usage(self, session_key: str, total_tokens: int, cost: float) -> None:
         """AgentRuntime token usage callback. Store and log."""
