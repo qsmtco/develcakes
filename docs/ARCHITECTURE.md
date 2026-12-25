@@ -2701,6 +2701,121 @@ no longer exist on ActivityHandler either — activity renders only through the
 gateway bubbles and local `AgentRuntimeHandler` exec/tool/lifecycle events into
 `ActivityDrawer.append_event` via `bubble.to_drawer_row()`.)
 
+### 3.21ze `agent/prose_lint.py` — Chat Prose Lint Gate (SPEC-69)
+
+**Responsibility:** App-owned lint gate over the assembled final text of
+each agent chat reply. Pure stdlib logic — no GTK, no network, no
+subprocess. All policy lives in `agent/prose_lint.py`; `agent/runtime.py`
+owns only the retry counter and the injection seam, and the ARH owns only
+the informational feed card. The runtime seam is `AgentRuntime._prose_gate`
+(`agent/runtime.py`), which wraps the checker with the never-lose-a-turn
+guarantee (below).
+
+**Public API:**
+```python
+class ProseViolation:            # frozen dataclass: rule, severity ("hard"|"soft"), detail
+class ProseResult:               # frozen dataclass: char_count, violations
+    hard / soft / ok             # properties; ok == no hard violations
+    correction_text() -> str     # the "[prose note] ..." retry message (<1000 chars, capped 900)
+class ProseConfig:               # frozen dataclass: limit=1000, sentence_max_words=25, enabled=True
+def load_prose_config() -> ProseConfig
+def check_prose(text, config=None) -> ProseResult
+def prose_gate_decision(result, retries_used, config=None) -> str   # "pass" | "retry" | "flag"
+```
+
+**Policy owner (app-owned):** The prose policy is app-owned — the defaults
+live in `agent/prose_lint.py` (`HARD_LIMIT_CHARS = 1000`,
+`SENTENCE_MAX_WORDS = 25`, `MAX_REPORTED_VIOLATIONS = 12`, and the
+own-authored `PROSE_LEXICON`). An optional override is read exclusively
+from the app config dir: `<get_config_dir()>/prose.json` (via
+`load_prose_config()`) and `<get_config_dir()>/prose-words.txt`
+(lexicon extension via `_extension_words()`). **No project-supplied file
+is ever consulted (R-69-10): a project directory containing `prose.json`
+has no effect**, so a cloned repo cannot disable the gate or raise the
+limit. `enforcement.json` remains project-supplied (`.crabcakes/`) for
+the enforcement tier, but it is **not** the prose policy source and its
+settings never reach this gate. Missing, unreadable, or malformed
+app-config files fall back to defaults; `load_prose_config()` never
+raises.
+
+**Hard vs soft rules** (severity is carried per-violation on
+`ProseViolation.severity`; the same split is duplicated as data — not
+imported — in `ui/handlers/agent_runtime_handler.py:_PROSE_HARD_RULES`
+for the card path, and the two copies agree):
+
+- **Hard** (gate delivery): `over_limit` (raw length over the limit,
+  fenced code included), `non_english` (non-Latin script codepoints
+  outside code/URL/path masking).
+- **Soft** (never block delivery; card-flagged only): `sentence_length`
+  (sentence over `sentence_max_words`), `forbidden_construct` (the
+  `_FORBIDDEN` list — "and/or", "etc.", "please", "might", …),
+  `passive_voice` (be + past-participle), `unapproved_word` (word not in
+  `PROSE_LEXICON` or its app-owned extension, after derivation stemming).
+
+All rules except `over_limit` run over masked text (`_mask` blanks
+fenced/inline code, URLs, and file paths same-length, preserving
+offsets). `ProseResult.ok` means "no hard violations"; soft violations
+never affect the gate decision.
+
+**Retry ladder** — `prose_gate_decision(result, retries_used, config)`:
+no hard violations (including soft-only results) → `pass`; hard
+violations with `retries_used == 0` → `retry`; hard violations with
+`retries_used >= 1` → `flag`. A disabled config always passes. On
+`retry`, `_prose_gate` appends `result.correction_text()` to
+`_pending_stuck_messages[session_key]` and the caller increments the
+counter, discards the superseded reply (segment list cleared, persisted
+placeholder/message removed by identity), and continues the loop **without
+terminating the turn** — so exactly **one** correction is injected per
+turn, never two. On `flag` (retry budget spent, or the `allow_retry=False`
+hard-cap close) the violations are recorded in the turn metadata and the
+text is delivered **untruncated — the gate never truncates** (PM ruling 2).
+
+**The seam** — `agent/runtime.py`: `_prose_retries: dict[str, int]`
+(session-keyed retry counter) is reset at turn entry in `_run_loop`
+(`self._prose_retries.pop(session_key, None)`), so a retry spent on one
+turn never carries into the next. `_prose_gate(session_key, text, meta,
+*, allow_retry=True)` loads the config, runs `check_prose` and
+`prose_gate_decision`, and — whenever the result carries any violations
+(hard or soft) — records `meta["prose_violations"]` (rule names),
+`meta["prose_char_count"]`, and `meta["prose_details"]` for the card.
+Call sites: (1) the empty-followup seam (`combined_text`), (2) the
+primary completion seam (`final_turn_text` assembled from
+`turn_text_segments`), and (3) `_graceful_iteration_close`
+(hard-cap/iteration-judge close, `allow_retry=False` — flag only, never
+a retry, because that path closes the loop by design).
+
+**Streaming limitation:** The gate runs on the **assembled final text**
+at the terminal seams above, not per-token during streaming. A violating
+reply is therefore generated in full before it is judged; the correction
+path works by discarding the superseded assembled reply and re-running
+the iteration with the correction note injected, delivering only the
+corrected reply as final. There is no per-token filtering or early abort
+of the stream.
+
+**The gate can never lose a turn (R-69-8):** `_prose_gate` catches any
+checker exception, logs it (`logger.exception`), and returns the
+original text with `should_retry=False`. The card path follows the same
+precedent (see below).
+
+**The card** — `AgentRuntimeHandler._maybe_post_prose_card`
+(`ui/handlers/agent_runtime_handler.py`), called best-effort (wrapped in
+try/except) from `_on_response_complete` before the render dispatch. It
+posts **exactly one** informational card per flagged COMPLETED turn —
+deduped via `_prose_card_posted` (session-keyed `id(TurnResult)` stamped
+before posting), with stale-token and no-feed-handler guards posting
+nothing. It reads the terminal result back via
+`runtime.get_last_turn_result(session_key)` and posts iff the result is
+COMPLETED with a non-empty `metadata["prose_violations"]` list (soft-only
+turns included, since the gate records violations for any non-clean
+result). The card is `FeedCardData(card_type="agent_action",
+source="agent", metadata={"kind": "prose_lint", "session_key": ...,
+"prose_violations": [...]})` — **informational only**: no `file_path`, no
+`needs_approval`/accept/reject metadata, so
+`FeedCardData.is_informational()` is true and it never becomes actionable.
+Body assembly (`_prose_ordered_violations` hard-rules-first, then
+`_prose_card_body`) is capped at `_PROSE_CARD_MAX_VIOLATIONS = 12` lines
+and `_PROSE_CARD_MAX_BODY_CHARS = 2000`.
+
 ### 3.22 `ui/views/feedbar.py` — RETIRED (deleted in SPEC-07 R4)
 
 **Responsibility (historical):** Horizontal bar between toolbar and main content. Pure
