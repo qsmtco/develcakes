@@ -215,6 +215,63 @@ class TestLexicon:
         assert len(v[0].detail.split(": ", 1)[1].split(" (")[0].split(", ")) \
             == MAX_REPORTED_VIOLATIONS
 
+    @pytest.mark.parametrize("token", [
+        "@alphacoder", "@coder", "@debugger", "@flagger", "@supervisor",
+    ])
+    def test_at_mentions_always_approved(self, token):
+        r = _clean(f"Token {token} stays.")
+        assert "unapproved_word" not in _rules(r), _rules(r)
+
+    @pytest.mark.parametrize("token", [
+        "isn't", "don't", "doesn't", "didn't", "couldn't", "wouldn't",
+        "shouldn't", "haven't", "hasn't", "hadn't", "aren't", "weren't",
+        "wasn't", "won't", "can't", "shan't",
+        "i'll", "you'll", "we'll", "i'm", "i've", "we've", "you've",
+        "we're", "they're", "you're", "i'd", "you'd", "we'd", "they'd",
+        "it's", "that's", "there's", "what's", "who's", "here's",
+        "he's", "she's", "let's",
+    ])
+    def test_contractions_approved(self, token):
+        r = _clean(f"The word {token} stays.")
+        assert "unapproved_word" not in _rules(r), (token, _rules(r))
+
+    @pytest.mark.parametrize("token", ["read-only", "off-by-one", "follow-up"])
+    def test_hyphenated_all_parts_approved(self, token):
+        r = _clean(f"Token {token} stays.")
+        assert "unapproved_word" not in _rules(r), (token, _rules(r))
+
+    def test_hyphenated_one_part_unknown_flagged(self):
+        r = _clean("The read-zxqwvj stays.")
+        assert "unapproved_word" in _rules(r)
+        detail = " ".join(v.detail for v in r.soft if v.rule == "unapproved_word")
+        assert "read-zxqwvj" in detail
+
+    @pytest.mark.parametrize("word", [
+        "verified", "mutation", "uncommitted", "verification", "stale",
+        "runtime", "supervisor", "worktree", "regression", "truncation",
+    ])
+    def test_section_a_words_now_approved(self, word):
+        assert pl._is_approved(word, pl.PROSE_LEXICON), word
+
+    @pytest.mark.parametrize("word", [
+        "afterspeak", "bodyrunes", "errconfirmexpired", "gotinyalsa",
+        "testsettingsackswitchessave",
+    ])
+    def test_junk_words_still_flagged(self, word):
+        r = _clean(f"The {word} works.")
+        assert "unapproved_word" in _rules(r), word
+        detail = " ".join(v.detail for v in r.soft if v.rule == "unapproved_word")
+        assert word in detail
+
+    def test_stale_lexicon_comment_updated(self):
+        src = (
+            pl.__file__ and open(pl.__file__, encoding="utf-8").read()
+        )
+        comment = [
+            ln for ln in src.splitlines() if "starter set" in ln
+        ]
+        assert comment and "~700" not in comment[0], comment
+
     def test_extension_words_honoured(self, tmp_path, monkeypatch):
         (tmp_path / "prose-words.txt").write_text(
             "# comment\nfrobnicate\n", encoding="utf-8"

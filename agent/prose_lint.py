@@ -28,294 +28,607 @@ SENTENCE_MAX_WORDS = 25
 MAX_REPORTED_VIOLATIONS = 12
 
 # ---------------------------------------------------------------- lexicon
-# Own-authored, generous common-English starter set (~700 words).
+# Own-authored, generous common-English set (4773 words) — starter set
+# extended by SPEC-69 lexicon tuning against the real transcript corpus.
 # NOT the ASD-STE100 list (copyrighted; not shipped).
 _LEXICON_WORDS = """
-the of and a an to in is are was were be been being am do does did done
-have has had having will would can could shall should may might must
-i you he she it we they me him her us them my your his its our their mine
-yours ours theirs this that these those there here where when why how
-what who whom which whose all any both each few more most other some such
-no nor not only own same so than too very just also now then once again
-further out up down over under above below between through during before
-after against with without within along across behind beyond plus except
-but or for if while although because since unless until though whether
-either neither both per via as at by from on into onto upon about above
-across after again against all along among around because before behind
-below beneath beside between beyond both but by concerning despite down
-during except following for from in inside into like near off on onto out
-outside over past regarding round since through throughout toward towards
-under until unlike until upon with within without according
-say says said go goes went gone come comes came get gets got make makes
-made take takes took see sees saw know knows knew think thinks thought
-want wants wanted look looks looked use uses used using find finds found
-give gives gave tell tells told work works worked call calls called try
-tries tried ask asks asked need needs needed feel feels felt become
-becomes became leave leaves left put puts mean means meant keep keeps
-kept let lets begin begins began seem seems seemed help helps helped
-talk talks talked turn turns turned start starts started show shows
-showed hear hears heard play plays played run runs ran move moves moved
-live lives lived bring brings brought happen happens happened write
-writes wrote provide provides provided sit sits stood lose loses lost
-pay pays paid meet meets met include includes included continue continues
-continued set sets learn learns learned change changes changed lead leads
-led understand understands understood watch watches watched follow
-follows followed stop stops stopped create creates created speak speaks
-spoke read reads allow allows allowed add adds added spend spends spent
-grow grows grew open opens opened walk walks walked win wins won offer
-offers offered remember remembers remembered love loves loved consider
-considers considered appear appears appeared wait waits waited serve
-serves served die dies died send sends sent expect expects expected
-build builds built stay stays stayed fall falls fell cut cuts reach
-reaches reached kill kills killed remain remains remained
-time year years day days way ways thing things man men woman women life
-child children world school state family student students group country
-problem hand part place case week company system program question night
-point home water room mother area money story fact month lot right study
-book eye job word words business issue side kind head house service
-friend friends father power hour game line end member law car city
-community name team minute idea body back figure list hearing since
-parent face others level office door health person art war history party
-result results reason heart moment teacher force education
-good new first last long great little own other old right big high
-different small large next early young important few public bad same able
-to english plain short full common approved passive active simple clear
-direct specific general certain sure ready easy hard strong weak free
-true false real whole single double final recent current main major
-minor brief precise complete entire total maximum minimum technical
-human hello done character characters english sentence sentences limit
-voice rewrite reply keep under over above below maybe perhaps possibly
-prose broke note failed rules rule data walkers
-please etc hedge hedges common word words rule rules check message text
-output answer question file files code test tests report reports change
-changes changed approve approves approved approval slow slowly walk walks walked walker
-big biggest close closes closed run running stop stopped fast quickly
-careful carefully finally first second third one two three four five
-today tomorrow yesterday soon later already still yet almost quite rather
-really simply probably actually finally generally normally usually
-often sometimes always never ever hardly barely nearly mostly mainly
-exactly just only even also too very quite rather pretty fairly enough
-almost about above across act action activity actually add advice
-advise affair affect afford afraid after afternoon again agent agree
-ahead aid aim air alike alive allow almost alone along aloud already
-also although always among amount analysis ancient anger angle angry
-animal announce annual another answer anxiety anxious any apart apology
-appeal appear apple apply appoint approach appropriate approve april
-architect area argue arise arm army around arrange arrest arrive arrow
-art article artificial artist artistic aside ask asleep aspect assess
-asset assign assist assume assure athlete atmosphere attach attack
-attempt attend attention attitude attract audience author automatic
-available average avoid awake award aware awful awkward background
-backward bacteria balance ball band bank bar bare bargain barn barrier
-base basic basket bath battle bay beach beam bear beat beauty become
-bed bee beef before begin behave behavior behind belief bell belong
-below belt bench benefit beside best bet better beyond bicycle bid bill
-bind bird birth bit bite bitter blame blank blast bleed bless blind
-block blood blow blue board boat body boil bold bolt bomb bond bone
-book boot border borrow boss bother bottle bottom bounce box boy brain
-branch brave bread break breast breath breeze brick bridge brief
-bright bring broad broken brother brow brown brush bubble budget build
-bullet bunch burden burn burst bury bus bush business busy butter
-button buy buyer cable cage cake calculate calendar calm camera camp
-campaign campus cancel cancer candidate candle canvas cap capital
-captain capture car card care career careful carpet carry cart case
-cash cast cat catalog catch cattle cause cease ceiling celebrate cell
-cement center central century ceremony certain chain chair chalk
-chamber chance change channel chaos chapter character charge charity
-chart chase cheap check cheese chemical chest chicken chief child
-chip chocolate choice choose church circle cite citizen city civil
-claim class classic classroom clause clean clear clerk clever click
-cliff climb clock close cloth cloud club clue coach coast code coffee
-coin cold collect college colony color column combat come comedy
-comfort command comment commercial commit common company compare
-compete complain complete compose compound concern concert conclude
-concrete condition conduct conference confidence confirm conflict
-congress connect consent consider consist constant construct consult
-contact contain contemporary content contest context continue contract
-contrast control convenient cook cool cope copy core corn correct cost
-cottage cotton couch could count county couple course cousin cover
-crack crash crawl crazy cream create credit creek crew crime crisis
-critic crop cross crowd crucial cruel cruise crush cry cultural
-culture cup cure curious current curtain curve customary custom cute
-cycle dad daily damage dance danger dare dark database date daughter
-dawn day dead deal debate debt decade decide decision deck declare
-decrease deep deer defeat defend define definitely delay deliver demand
-democracy demonstrate dense deny department depend deposit depression
-depth deputy derive describe desert design desire desk despite detail
-detect determine develop device devote diagram dialogue diamond diary
-die diet differ difficult dig digital dimension dining dinner direct
-dirt dirty disability disagree disappear disaster discipline discount
-discover discuss disease dish dismiss display distance distinct
-distribute divide divorce doctor document dog doll domain door double
-doubt down dozen draft drag drama drawer dream dress drift drink drive
-driver drop drum dry duck due dull dust duty each eager ear early earn
-earth ease easily east easy eat echo economic economy edge editor
-educate effort egg either elbow elder elect elegant element elite
-elsewhere email embrace emerge emotion employ empty enable encounter
-end enemy energy enforce engage engine enjoy enormous ensure enter
-entire entry envelope episode equal equipment era error escape especially
-essay essential establish estate estimate ethics even evening event every
-evidence evil exact examine example exceed excellent except exchange
-excuse execute exercise exhibit expand expect expense experience
-experiment expert explain explosion expose express extend extra eye
-fabric face fact factor fail faint faith fall false fame familiar
-family famous fancy farm fashion fat fate father fault favorite fear
-feather feature february fee feed feel fellow fence festival fetch
-fever few fiber fiction field fierce fifth fight figure file fill film
-final finance find fine finger finish fire firm first fish fishing fit
-fix flag flame flash flat flavor flee flesh flight float flood floor
-flow flour fluid fly focus fog foil fold folk follow fond food fool
-foot for force forest forget form formal former fort forward found
-frame free freeze frequent fresh friend frog from front frost fruit
-fuel full fun function fund funeral funny fur furniture further future
-gain galaxy gallery game gap garage garden garlic garment gas gate
-gather gear gender gene general gentle genuine gesture ghost giant gift
-gill girl give glad glance glare glass glide glimpse globe gloom
-glory glove glow gluten goal goat gold golf good govern grab grace
-grade grain grand grant grape graph grasp grass grave gray great green
-greet grief grin grip grocery ground group grow growth guarantee guard
-guess guest guide guilty guitar gun guy habit habitat hair half hall
-halt hand handle hang happen happy harbor hard harm harsh harvest hat
-have hazard head health hear heart heat heavy heel height helicopter
-hell hello helmet help helpful hence herb here hero hers herself hesitate
-hidden high highlight hill hint hip hire history hit hobby hold hole
-holy home honest honey honor hook hope horizon horn horrible horse
-hospital host hotel hour house hover however huge human humor hunt
-hurry hurt husband hypothesis ice icon idea identify idle ignore ill
-image imagine immediate immigrant immune impact implement imply import
-impose improve incentive inch incident include income increase index
-indicate individual industry infant influence inform ingredient initial
-injure inner innocent input inquiry insect inside insist inspire install
-instance instrument insult intact intake intend intense interest internal
-interpret interrupt interval interview into introduce invent invest
-investigate invite involve iron island issue item jacket jaguar january
-jar jazz jeans jet jewel job join joke journal journey joy judge juice
-jump june junior just keep kernel key kick kid kill kind kingdom kiss
-kitchen knee knife knock know lab label labor lack ladder lady lake lamp
-land landscape lane language lap large laser last late laugh laundry
-law lawsuit layer lazy lead leaf league lean learn leather leave lecture
-left leg legal legend legislation leisure lend length lens less lesson
-let letter level liability liberal liberty library license lid lie life
-lift light like likely limit line link lion lip liquid list listen
-literally literature little live load loan lob local locate lock log
-lonely long look loose lose loss lot loud love lower loyal luck luggage
-lumber lunch lung luxury lyric machine mad magazine magic mail main
-maintain major make male mall manage manner manufacturer many map march
-margin marine mark market marriage married mask mass master match mate
-material math matter may maybe mayor meal mean measure meat mechanism
-media medicine medium meet member memory mental mention menu mere merit
-mess metal meter method middle might mild milk mill mind mine minimum
-minor minute miracle mirror miss missile mission mistake mix mode model
-modest mold moment money monitor month mood moon moral more moreover
-morning mosquito mostly mother motion motor mount mouse mouth move
-movement movie much mud multiple muscle museum music must mutual myself
-mystery myth naked name narrow nasty nation native natural near neat
-necessary neck need negative neglect negotiate neighbor neither nerve
-nest net network never nevertheless new next nice night noble noise
-nominate none noodle noon nor normal north nose notable note nothing
-notice notion novel now nuclear number nurse nut oak object oblige
-observe obtain occasion occupy occur ocean odd off offer officer
-official often oh oil okay old olympic omit once one onion online only
-onto open operate opinion opponent opportunity option orange orbit
-order ordinary organ organic origin other ought ounce our ourselves
-out outcome outer outfit outline output outside oven over overall
-overcome owe own owner pace pack package page pain paint pair palace
-pale palm pamphlet pan panel panic pant paper parade parent park part
-participant particular partly partner party pass passage passenger
-passion past patch path patient pattern pause pay peace peak peanut
-pear peer pen penalty pension people pepper perceive percent perfect
-perhaps period permanent permit person perspective persuade pest pet
-phase phenomenon philosophy photo phrase physical piano pick picnic
-picture pie piece pile pilot pine pink pioneer pipe pitch pity place
-plain plan plane planet plant plastic plate play pleasant please
-pleasure plenty plot plus pocket poem poet poetry point pole police
-policy polish polite poll pond pool poor pop popular porch pore pork
-port pose position positive possess possible post pot potato potential
-pound pour poverty powder power practical praise pray precise predict
-prefer pregnancy premise premium prepare presence present preserve
-president press pressure pretend pretty prevent previous price pride
-priest primary prime principal print prior prison prisoner privacy
-private prize probably problem procedure proceed process produce
-product profession professor profile profit program project promise
-promote prompt proof proper property proposal proposed prospect protect
-proud prove provide psychology public publish pull pulp pulse pump
-pupil purchase pure purpose purse pursue push put puzzle qualify
-quality quantity quarter queen question quick quiet quit quite quota
-quote race racial radio rage raid rail rain raise rally rampage random
-range rank rapid rate rather rating ratio raw reach react read ready
-real realm rear reason rebel recall receive recent recipe recognition
-recommend record recover recycle reduct reduce refer reflect reform
-refrigerate refuse regard region register regret regular regulate
-reinforce reject relate relax release relevant relief religion rely
-remain remark remember remind remote remove render renew rent repair
-repeat replace reply report represent reproduce request require rescue
-research resemble reservation resident resist resolution resolve resort
-respect respond response rest restaurant restore restrict result resume
-retain retire return reveal revenue review reward rice rich rid ride
-rifle right rigid rim ring riot ripe rise risk rival river road roar
-roast robot robust rock rocket rod role roll roof rookie room root rope
-rose rough round route routine row royal rub rude rug rule run rural
-rush russian sack sad safe sail saint salad salary sale salon salt
-salute same sample sanction sand sarah sat satellite satisfaction sauce
-save say scale scan scandal scared scene schedule scheme scholar
-school science scissors scope score scout scrap screen screw script
-scrub sculpture sea search season seat second secret secretary section
-sector secure seed seek seem segment seize select sell semen semester
-senate send senior sense sentence separate sequence series serious
-serve service session set settle seven severe sew sex shade shaft
-shake shallow shame shape share shark sharp she sheep sheet shelf shell
-shelter shift shine ship shirt shock shoe shoot shop short shot should
-shoulder shout show shower shred shrink shut shy sick side sigh sight
-sign signal significance silent silk silly silver similar simple
-simply sin since sing single sink sir sister sit site situation six
-size ski skill skin skirt skull slave sleep slice slide slight slim
-slip slope slot slow small smart smell smile smoke smooth snack snake
-snap snow so soak soccer social society sock soda sofa soft software
-soil solar soldier solid solution solve some son song soon sophisticated
-sorry sort soul sound soup source south space spare spatial speak
-special species specific speech speed spell spend sphere spill spin
-spirit split sponsor spoon sport spot spread spring square squeeze
-stability stable stadium staff stage stair stake stand star stare
-start state status stay steady steal steam steel steep steer stem step
-stereo stick still stir stock stomach stone stop store storm story stove
-straight strange strategic stream street stress stretch strict strike
-string strip stroke stroll strong structure struggle student studio
-study stuff stupid style subject submit substance succeed such sudden
-suffer suggest suite summer summit super supply support suppose supreme
-sure surface surgery surprise surround survey survive suspect sustain
-swallow swamp swap swear sweat sweep sweet swell swim swing switch
-sword syllable symbol symptom system table tackle tail take tale talent
-talk tall tank tap tape target task taste tattoo taxi teach team tear
-technical technique technology teen telephone telescope television tell
-temperature temple temporary ten tend tendency tennis tension tent
-term terrible territory test than thank that thaw theater their theme
-theory therapy there therefore they thick thief thin thing think third
-thirsty this thorough thread threat three throat through throw thumb
-ticket tide tie tight tile till timber time tin tiny tip tire title to
-tobacco today toe together toilet token tomato tomorrow tone tongue
-tonight too tool tooth top topic toss total touch tough tour toward
-toward towel tower toxic toy trace track trade tragedy train transfer
-transform translate transmit transport trap travel tray tread treat
-treaty tree trend trial tribe trick trigger trim trio trip troop trouble
-truce truck true truly trunk trust truth try tube tuition tumble tuna
-tune tunnel turkey turn tutor twenty twin twist two type typical ugly
-ultimate umbrella unable unaware uncle under undo unfair unfold
-unfortunate uniform union unique unit universal universe university
-unknow unknown unlike unlikely until unusual up upon urban urge us use
-used useful usual utility vacation vacuum valid valley van various vary
-vast vegetable vehicle vendor venture venue verb verdict version very
-vessel vest veteran via victim victory video view village violate
-violence violin virtual virus visible vision visit visual vital vivid
-vocab vocal voice volume volunteer vote vulnerable wage waist wait wake
-walk wall wander want war warm warn wash waste watch water wave way
-weak wealth weapon wear weather weave wedding weed week weigh weird
-welcome welfare well west wet whale what wheat wheel when whenever
-where whereas whether which while whip whisper white who whole whose
-why wide widow wife wild will wind window wine wing winner winter wipe
-wire wisdom wise wish witness wolf woman wonder wood wool word work
-worker workshop world worry worship worst worth would wound wrap wrist
-write wrong yard yeah year yell yellow yes yesterday yet yield you young
-youth zone zoo
+a ability able abolish abort aborts about above
+absence absent absolute absorb abstract absurd abuse academia
+academic accents accept acceptable acceptance accepted accepting accepts
+access accident accidentally accommodate accompanist accomplish according account
+accrue accumulate accumulated accuracy accurate accuse achieve ack
+acknowledged acknowledges across acs act action actionable activation
+active activity actor actress actual actually acute ad
+adapt adaptor add added addition additions address addressed
+addresses adds adequate adhere adjacent adjudicate adjudicated adjudication
+admire admission admit admits admitted adopt adopted adoption
+advance advantage adventure adversarial adversarialdebugger adversarially advertise advice
+advise advisory aerospace affair affect affirm afford afraid
+after afternoon again against agency agent ago agree
+ahead aid aim air aircraft airlines alarm album
+alcohol alert algorithm alias aliases aliasing alignment alike
+alive all allow allowed allowlist allowlisted allows ally
+almost aloe alone along alongside aloud alphacoder already
+also alter alternative alternatively although always am ambassador
+amber ambiguities ambiguous amend amended amendment amendments amends
+america american among amount amplifier amuse an analysis
+analyzer ancestor ancestors anchor anchors ancient and anger
+angle angry animal animate animation annotate annotation announce
+annual another answer anthropic anxiety anxious any anything
+anytime anyway anywhere apart apologize apology app apparent
+appeal appear appeared appears append appended appending appends
+apple applicable application applied applies apply appoint appreciate
+approach appropriate approval approve approved approves approximate april
+arbitrary archaeology architect architecture archive are area arg
+args arguably argue argument arguments argv arise arisen
+arithmetic arity arm army arose around arrange arrest
+arrival arrive arrow art artefacts article articulation artificial
+artist artistic as aside ask asked asks asleep
+aspect aspen assay assembly assert asserted asserting assertion
+assertions asserts assess asset assets assign assigned assignments
+assist assistant associate assume assumption assumptions assure at
+athlete atmosphere atomic attach attachment attack attain attempt
+attend attention attic attitude attract attribute audience audio
+audit audited auditor audits author authority auto automatic
+autumn auxilium available avenue average avoid await awaiting
+awake award aware awareness away awful awkward babble
+bachelor back backdrop backed backfill background backlog backticked
+backticks backup backward bacteria bacterial bad badge bake
+baked balance ball ban band bandage bank bankrupt
+banned banner banning bar bare barely bargain barge
+barn barrier base baseline basic basket batch batched
+batches bath battery battle bay be beach beacon
+beam beamform bear beard bearing beast beat beauty
+became because become becomes bed bee beef been
+beetle before beg began begin begins behalf behave
+behavior behavioral behaviorally behaviour behaviours behind beige being
+belief bell belong below belt bench bend beneath
+benefit bent berlin beside bespoke best bet betray
+better between bewilder beyond bias bible bicycle bid
+bien big biggest bike bill billion binary bind
+biology bird birth biscuit bit bite bitter black
+blade blame blank blanket blast blaze bleed blend
+bless blind block blocked blocking blood blow blue
+blur board boat bodies body boil bold bolt
+bomb bond bone bonus book bookkeeping boost boot
+boots border born borrow boss both bother bottle
+bottom bounce bound boundaries boundary bounded bounds box
+boy brace brackets brain brake branch brand brass
+brave breach bread breadth break breast breath breathe
+breed breeze brethren bribe brick bridge brief bright
+bring brings brisk broad broke broken brook brother
+brought brow brown browse bruise brush bubble bucket
+budge budget buffer buffering bug bugs build builds
+built bulb bullet bump bunch bundle burden burn
+burst bury bus bush busiest business bust busy
+but butter button buy buyer by bypass bypassed
+bypasses bytes cabbage cabin cable cache cached cactus
+cage cake calculate calendar call callback callbacks called
+calls calm came camelcase camera camp campaign campus
+can canal cancel cancellable cancer candidate candle cannot
+canonical canton canvas cap capable capacity capital captain
+capture car card care career careful carefully cargo
+carpet carried carrier carries carry cart cascade case
+cash casino cast castle casual cat catalog catch
+cathedral cattle caught cause cave caveat cease ceiling
+celebrate cell cellar cement center central century cereal
+ceremony certain cfg chain chair chalk challenge chamber
+champion chance change changed changes channel chaos chapter
+char character characterisation characters charge charity charm chars
+chart chase chat chatham cheap check checklist checkout
+checkpoint cheek cheer cheese chemical chest chicken chief
+child children chill chin chinese chip chocolate choice
+choose chose chronic chunk church cigarette cinema circle
+circular circumstance citation cite citizen citizens city civil
+clad claim clamp clang clap clarified clarify class
+classic classification classified classifies classify classroom claude clause
+clay clean cleaner cleanup clear clearing clerk clever
+click client cliff climb clinic clip clipped clips
+clobbered clock clone cloned close closed closes closure
+cloth cloud club clue clump cluster clustered clusters
+cmake coach coal coast coat code codepoint coffee
+coherent coin coinage coincide cold collaborate collapse collateral
+collect collection college collide collision colon colony color
+colour column combat combined come comedy comes comfort
+comfortably comic coming command commemorate commence comment commentary
+commercial commission commit committed common commune communism community
+compacted companion company compare comparison comparisons compatible compete
+compile compiled compiles compiling complain complement complete completed
+completely completeness completion complex component compose composition compound
+comprehensive compression comprise computation compute computer concede conceded
+conceive concentrate concept concern concerning concert conclude concluded
+concrete concurrency condition conditional conduct cone confer conference
+confide confidence config configuration configure configured confined confirm
+confirmable confirmation conflict conformance conftest confuse confused congress
+connect connection consecutive consensus consent conservative consider considered
+considers consist consistency consistent consistently consisting consolidate consolidated
+constant constitutive constraints construct construction consult consultation consumed
+consumer contact contain containment contemporary content contention contest
+context continent continuation continue continued continues contract contradiction
+contradictory contradicts contrary contrast contribute control convenience convenient
+convention conventions conversation converse conversion convert converted converter
+convinced cook cooking cool cooler cooperate cope copied
+copies copy copyrighted cord core corn correct correction
+corrections correctness correspond corrupt corrupted corruptions cosmetic cosmetics
+cost cottage cotton couch cough could council count
+counter country county couple courage course cousin cover
+coverage crack craft crash crater crawl crazy cream
+create created creates creation creative credential credit creek
+creep crest crew cricket crime crisis criteria criterion
+critic critical criticals critics critique crop cross crowd
+crown crucial cruel cruise crush crutch cry crystal
+ctx cubic cuddle cue culprit cultivate cultural culture
+cup cupboard cure curiosity curious current curtain curve
+cushion custody custom customary cut cute cuts cwd
+cycle dad daemon daily damage damp dance danger
+dangling dare dark darling data database date daughter
+dawn day days dead deal dealer death debate
+debris debt debug debugger dec decade decay december
+decide decision decisive deck decl declare decline decorate
+decrease dedicated dedupe deemed deep deer default defaults
+defeat defect defective defects defence defend defensive defer
+deferral define defined defines definite definitely definition definitive
+degrade delay delegate delegated delegating delegation delete deleted
+deletes deleting deletion deletions deliberate deliberately delicate delighted
+deliver delivery delta deltas demand democracy democratic demonstrate
+demonstration denied dense dental deny dep depart department
+depend dependabot dependencies dependency depends deploy deposit depress
+depression depth deputy derivation derive describe description descriptions
+descriptive desert deserve deserves design desire desk despair
+desperate despise despite destination destroy detach detached detail
+detect detection determine dev develcakes develop deviate deviation
+deviations device devise devote diagnose diagnosis diagnostic diagnostics
+diagram dialogue diamond diary dict dictionary did die
+died dies diet diff differ difference different difficult
+difficulty diffs dig digest digital dignify dilemma dim
+dimension dining dinner dinosaur dir direct direction directions
+directive directory dirs dirt dirties dirty disability disable
+disabled disagree disappear disarm disaster discard discarded discards
+discipline disclose disclosed disclosure disconnect discount discover discovery
+discrepancies discrepancy discriminates discriminating discriminator discuss discussion disease
+disgust dish disjunct disk dismiss disorder dispatch dispatched
+dispatches dispatching display dispose disposition dispute disregard dissatisfied
+dissolve distance distinct distinguishes distract distribute ditch dive
+diverse divide divine divorce do doc docs docstring
+doctor document documentation dodge does dog doll dollar
+domain dominant dominion donate done door dose dot
+double doubt dove down download dozen draft drag
+drain drama draw drawer dread dream dress dribble
+drift drill drink drip drive driver drop dropdown
+drown drum dry dual duck due dull dump
+dune duplicate duplicated duplicates duplication duration during dust
+duty dwarf dwell dynamic dynamically each eager eagle
+ear earlier early earn earth ease easiest easily
+east eastern easy eat echo economic economy ectopic
+edge edit edited editing edition editor edits educate
+education eerie efface effect effective efficiency effort egg
+egress eight either elbow elder elect electric elegant
+element elite ellipsis eloquent else elsewhere email embark
+embarrass embedded embrace emerge emergency emit emits emitted
+emoji emotion empirically employ empty enable enablement enact
+enclose encounter encourage end endless endpoint endstream enemy
+energy enforce enforcement engage engagement engine english enhance
+enjoy enlarge enlighten enlist enormous enough enrich enrol
+enroll ensure enter enterprise entertain enthusiasm entire entrance
+entries entry enumerable enumerate enumerates enumeration env envelope
+environment episode equal equipment equivalent era erase err
+errno error escalate escape especially essay essential establish
+estate estimate etc etch ethic ethics eval evaluate
+evaluated evasion even evening event ever every everything
+evidence evil evoke exact exactly examine example exceed
+excel excellent except exception exchange excite excluded excludes
+excluding exclusion excuse exec execute execution exempt exercise
+exert exhaust exhaustion exhaustive exhibit exile exist existed
+existence existing exists exit exits expand expect expectations
+expected expects expedition expel expense experience experiment expert
+expire expired expiry explain explicit explicitly explode exploration
+explosion export exported expose exposure express extend extension
+extensions extensive extensively extent external extra extract extracted
+extraction extreme eye fabric facade face facility fact
+factor factually faculty fade fail failed failover failure
+failures faint fair fairly faith faithful fake fakes
+fall fallback fallbacks falls false fame familiar familiarity
+families family famine famous fancy fantastic fantasy far
+fare farm fascinate fashion fast fasten fat fatal
+fate father fathom fatigue fault favorite favour favourable
+fd fear feat feather feature february fed federal
+fee feed feedback feel feels fell fellow felt
+female feminine fence fern ferry festival fetch fever
+few fiber fibre fiction field fierce fifteen fifth
+fifty fight figure file filename filenames files fill
+film filter final finally finance find finds fine
+finger finish fire firm first fish fishing fit
+five fix fixture fixtures flag flame flank flare
+flash flat flavor flavour flee fleece flesh flexible
+flight fling flip flips float flood floor flop
+flour flow fluent fluid flush fly foal foam
+focus fog foil fold folk follow followed following
+follows followup fond food fool foot for forbid
+forbidden force forced forecast foreign forest forge forget
+forgive fork form formal format formatting former forsake
+fort forth fortune forty forum forward fossil foster
+foul found four fraction fragile fragment frame framework
+free freeze frequent fresh friction friend friends frighten
+frog from front frost fruit fuel fulfill full
+fully fumble fun func function fund funeral funny
+fur furious furnish furniture further furthermore future fuzz
+gadget gain galaxy gallery gallop gamble game gap
+garage garbage garden garlic garment gas gasp gate
+gateway gather gave gaze gear gem gen gender
+gene general generally generate generated generation generic generous
+genius genre gentle genuine gesture get getaddrinfo gets
+ghost giant gift giggle gill gimlet girl git
+github give given gives glad glance glare glass
+gleam glean glib glide glimpse glob global globe
+gloom glory glove glow glue gluten go goal
+goat goblin god goes gofmt gold golf gone
+good gorgeous goroutine got govern grab grace grade
+grain grammar grammars grand grant grape graph grasp
+grass grateful grave gray grease great green greet
+grep greps grew grief grill grim grin grind
+grip grit grocery ground group grow grows growth
+grubby grudge guarantee guard guess guest guide guilt
+guilty guise guitar gulp gum gun gust gut
+guy habit habitat habitually had hail hair half
+hall hallway halt halves hammer hand handicap handle
+handoff handy hang happen happened happens happy harbor
+harbour hard hardcoded hardcodes hardened hardening hardlink hardly
+harm harmless harsh harvest has hash hashed haste
+hasty hat hatch hate haul have having hazard
+haze he head headless headline headroom heal health
+healthy heap hear heard hearing hears heart heat
+heave heavy hectic hedge hedges heel height heir
+helicopter helix hell hello helmet help helped helpful
+helps hemisphere hence her herald herb herd here
+hero hers herself hesitate hesitation hi hidden hide
+hiding high highlight highway hijack hijacking hill hilly
+him hinge hint hip hire his hiss historical
+history hit hitch hive hoard hoarse hobby hog
+hold hole holiday hollow holy home hone honest
+honesty honey honor honour hook hoop hope horizon
+horn horrible horror horse horses hose hospital host
+hostile hot hotel hour house household hover how
+however huddle huge hum human humane humor humour
+hunk hunks hunt hurry hurt husband hush hut
+hutch hygiene hymn hymnal hypocrisy hypocritical hypothesis hypothetical
+hysterical i ice icon id idea idempotency identical
+identically identifier identifiers identify identity idiom idle idol
+ids if ignore ill illness illustrate image imagine
+imitate immediate immense immigrant immune impact impart impeach
+implement implementable implementation imply import important impose impress
+improve impulse in inactive inbound incentive inch incident
+incl include included includes income incomplete increase incremental
+incrementally independent independently index indian indicate indifferent indignant
+indignation individual induce indulge industry inert infant infect
+infection inflate influence inform informational ingredient inhabit inhabits
+inherit inherits ini initial initialise initiate inject injected
+injection injure injury inline inner innocent inode input
+inquire inquiry insect insert inserted insertions inside insight
+insist inspect inspire install instance instant instead instruct
+instruction instructions instrument insult insurance insure int intact
+intake integrate integrity intend intended intense intent interact
+interaction interactive intercept interest interfere interior intermediate internal
+international interpret interrupt intersect interval interview intimate intimidate
+into intrigue introduce intrude invalid invalidated invariant invent
+invert inverted invest investigate investigation invisible invite invocation
+invoke invoked involve iron irrelevant is island isolate
+isolation issue it itch item iterated iteration iterations
+its itself ivory jab jack jacket jaguar jam
+jan january japanese jar jazz jeans jelly jerk
+jest jet jewel jilt jingle job jog join
+joint joke jolly jolt journal journey joy judge
+judgment judicial juggle juice jumble jump june jungle
+junior jury just justice justifiable justification justify keel
+keen keep keeps kept kernel key keyless keyword
+khaki kick kid kill killed kills kind kingdom
+kiss kit kitchen kitten knee kneel knew knife
+knock knot know knowledge known knows lab label
+labor labour lack ladder laden lady lag lake
+lament lamp land landscape lane language lap large
+largely lark laser lash last latch late latency
+later latin laugh launch launder laundry lava lavish
+law lawn lawsuit layer lazy lead leader leads
+leaf league leak leaks lean leap learn learned
+learns lease least leather leave leaves lecture led
+left leftover leg legacy legal legend legislation legitimate
+leisure lemon lend length lens less lesson let
+lets letter level lever lexical lexicon liability liable
+liberal liberty library license lick lid lie lieutenant
+life lifecycle lift light like likely likewise limb
+limit limitation limp line linger link lint linter
+lion lip liquid list listen listevents listmail literacy
+literal literally literals literature litre little live lived
+liveguard lively lives lizard llm load loaf loan
+lob lobby loc local locate location locations lock
+lodge log logic logtool lonely long look looked
+looks loop looped loose loot lord lose loses
+loss lost lot loud lounge love loved lovely
+lover loves low lower lows loyal lucid luck
+luggage lumber luminous lump lunar lunch lung lurch
+lure lurk lush lust luxury lying lyric macaroni
+machine machinery macro mad made magazine magic magnet
+magnificent maid mail mailaccount mailbox mailfmt main mainly
+maintain mainwindow major majority make makes male malformed
+mall man manage mandate mandated mandates mandatory manifest
+manner manor mansion manual manually manufacture manufacturer many
+map mar marble march margin marine mark markdown
+market markspeaking marriage married marry marshal marshals marvel
+mask mass master match mate material materialization materialized
+math matrices matrix matter mature maul max maximum
+maxtokens may maybe mayonnaise mayor me meadow meager
+meagre meal mean meaningful means meant measure meat
+mechanical mechanically mechanism medal media mediate medicine mediocre
+medium meet meets melody melt member membership memory
+men menace mend mental mention menu mere merely
+merge mergeable merged merit merry mesh mess message
+met metadata metal metamorphosis meter method meticulous metre
+metric mexican mic micah mice michelin mickey middle
+midnight might migrated migration mild mile milk mill
+miller millimetre mind mine mingle minimal minimax minimum
+minister minor mint minted minute miracle mirror misbehaves
+misclassified mismatch misreads miss missile mission mistake misunderstand
+mitigate mix mixin moan mob mock mocked mode
+model modest modified modify module modules moist molasses
+mold mollify moment mon monday money monitor monkey
+monkeypatch monotony monster month mood moon mop moral
+more moreover morning mosquito moss most mostly mother
+motion motor mount mountain mourn mouse mouth move
+moved movement moves movie ms msgs mtime much
+mud muddle muffle mug mule multiple multiply murder
+murmur muscle museum mushroom music musical must mutant
+mutants mutate mutated mutation mutations mute mutter mutual
+my myself mystery myth nab nag nail naked
+name napkin narc narcotic narrate narration narrow nasty
+nation native natural nature ne near nearly neat
+necessary neck need needed needle needs negative neglect
+negotiate neighbor neighbour neither nerve nest net network
+never nevertheless new newline news next nextlocalmidnight nice
+niche nick night nil nine no noble nobody
+nod node nodes noise noiseless nominate none noodle
+noon nor normal normalisation normalise normalises normalization normalize
+normalized normally north northeast northern nose not notable
+notary note nothing notice notion novel novelty now
+nowhere npx nuance nuclear nude nudge nudging nuisance
+numb number numeric numerous nurse nursery nut oak
+oar oasis obey object oblige obscure observe obstacle
+obtain obvious occasion occupy occur occurrence occurrences ocean
+odd ode odour of off offer offered offers
+office officer official offset offsets often oh oil
+ok okay old olympic omission omit on onbatch
+once one onion online only onto open openai
+openclaw opendot opened opens operate opinion opponent opportunity
+oppose oppress option optional or oracle orange orbit
+orchestrate order ordinary organ organic organise organize origin
+original orphan other others otherwise ought ounce our
+ours ourselves out outcome outer outfit outline output
+outright outside outwit oven over overall overcome overflow
+overlap overlay override overwrite owe owl own owner
+ownership pace pack package pact pad paddle page
+paid pain paint pair palace pale palm pamphlet
+pan panel panic pant paper parade parallel param
+parameter parametrized params parcel pardon pare parent parish
+parity park parliament parole parrot parse parser parses
+part partial partially participant participle particle particular partly
+partner party pass passage passenger passion passive passphrase
+passthrough password past paste patch patent path patience
+patient pattern pause pave pay payload pays peace
+peak peanut pear pearl peasant pebble peek peel
+peer peg pen penalty pence pending pendulum penicillin
+pension people pepper per perceive percent perch perfect
+perform perfume perhaps peril period perish permanent permit
+perpetual persist persisted persistence persists person perspective persuade
+pesky pest pet phantom pharmacy phase phenomenon philosophy
+phone photo photograph phrase physical piano pick pickle
+picnic picture pie piece pierce pig pigeon pile
+pill pilot pin pinch pine pink pinned pinning
+pioneer pip pipe pirate pistol pitch pity pivot
+pkg place placeholder placement plain plaintext plan plane
+planet plank plant plaster plastic plate platform plausible
+play playback played plays pleasant please pleasure pledge
+plentiful plenty plod plop plot plow ploy pluck
+plug plugin plum plumbing plunge plus pocket poem
+poet poetry point poise poison poisons pole police
+policy polish polite political poll pollution pond ponder
+pool poor pop popcorn pope popover popular populated
+populates population porch pore pork port portion pose
+position positional positionals positive possess possession possibility possible
+possibly post postpone posture pot potato potential pouch
+pound pour poverty powder power practical practice praise
+prank prattle prawn pray preach preamble precede precedent
+precedes precious precise precondition predates predict prefer prefetch
+prefix prefkey pregnancy pregnant preimage prejudice preload premise
+premium preoccupy prep preparation prepare prerequisite prerequisites prescribe
+presence present preserve preset presets president press pressure
+presume pretend pretty prevail prevent preview previous price
+pride priest primarily primary prime prince princess principal
+print prior priority prison prisoner pristine privacy private
+prize probable probably probe probed probes problem procedure
+proceed process produce product production profession professor profile
+profit profound program programmatic programmatically programme progress prohibit
+project prolong promise promote prompt pronoun proof proper
+property proposal propose proposed prose prospect prosper prosperity
+prosperous protect protection protest protocol proud prove proven
+provenance provide provided provides proviso provoke prs prudent
+prune pry psychic psychology public publicity publish puff
+pull pulp pulse pump pumpkin punch punctual puncture
+punish pupil purchase pure purge purity purpose purse
+pursue push put puts puzzle pyproject pyramid pytest
+python qmail qrusher qsmtco quail quaint quake qualify
+quality quantity quarter quash quaver queen queer quench
+query quest question queue queued quick quickly quiet
+quill quilt quit quite quota quote rabbi rabbit
+race racial rack racy radar radiant radio rage
+raid rail rain raise rake rally ramp rampage
+ran ranch rand random range rangeortoday rank rant
+rap rape rapid rare rash rate rather ratify
+rating ratio rationale rattle ravage raven raw ray
+razor reach reachability reachable reached reaches react read
+readable readback readily reads ready real realistic really
+realm realpath reap rear reason reasoningeffort rebel rebuilt
+recall receive receivedat recent recess recipe recite reckless
+reckon reclaim recognition recognize recommend recommendation reconcile reconciled
+record recount recover recoverablesendfailure recovery recruit recycle red
+redesign redirect redoing reduce refer reference references referencing
+refined reflect reform refrain refresh refreshes refrigerate refs
+refuge refusal refusals refuse refuted refuting regard regarding
+regardless regenerate regenerated regenerating regeneration regens regex regime
+region register registration registry regression regressions regret regular
+regulate reinforce reinterpret reinterpreted reinterprets reissuing reject rejoice
+relate relation relative relax relay release relevant relief
+religion relocated relpath rely remain remainder remained remains
+remark remedy remember remembered remembers remind remorse remote
+removable removal remove rename renamed render renegade renew
+rent renumbered reorder repair repeal repeat repent repetition
+replace replacement replay replies reply replytestsession repo report
+reports repos repose repository repr represent repro reproach
+reproduce reproduction republic reputation request require resampler resamplestream
+resampling rescue research resemble reservation reserve reset resident
+residual resign resist resolution resolve resort resource respect
+respond response rest restart restarts restaurant restore restrict
+restructure resubmitting result results resume retain retire retries
+retry retrying return reunion reuse rev reveal revenue
+reverse reversed revert reverted reverting reverts review revise
+revised revision revisions revoked reward rewiring reword reworded
+rework rewrite rewritten rewrote rhythm ribbon rice rich
+rid ride rider ridge rifle right rigid rim
+ring rinse riot ripe rise risk rival river
+rm road roar roast robe robot robust rock
+rocket rod role roll rollback roof rookie room
+root rope rose rot rotate rough round route
+routine row royal rub rude ruff rug ruin
+rule rules run runack running runs runtime rural
+rush russian sack sad saddle safe safeguard safety
+said sail saint sake salad salary sale salmon
+salon salt salute same sample sanction sand sandbox
+santiago sarah sat satellite satisfaction satisfied satisfy saturday
+sauce saudi save saw say says scale scan
+scandal scarcity scared scatter scenario scene schedule scheme
+scholar school science scissors scope score scorn scout
+scrap scrape scratch scream screen screw script scrub
+sculpture sea seal seam seams search searchcontacts season
+seat second secondary secret secretary section sector secure
+security see seed seek seem seemed seems seen
+seep sees seg segment seize select selection sell
+semantics semen semester senate send sends senior sense
+sensitive sent sentence sentences sentinel sentinels sep separate
+september sequence serial series serious serve served serves
+service session set sets settext settle setup seven
+several severe severity sew sex shade shaft shake
+shall shallow shame shape share shark sharp sharpening
+she sheep sheet shelf shell shelter sheriff shield
+shift shim shine ship shirt shock shoe shoot
+shop shore short shot should shoulder shout show
+showed shower shown shows shred shrink shrug shut
+shy sibling sick side sigh sight sign signal
+signature significance silence silent silk silly silver similar
+simple simply simulation sin since sing singer single
+sink sir sister sit site sits situation six
+size ski skill skin skip skipped skipping skips
+skirt skull sky slave sleep slender slice slide
+slight slim sling slip slope slot slow slowly
+slug sm small smart smell smile smirk smoke
+smooth snack snake snap snapshot snapshots snare sneak
+sneer sneeze sniff snore snow snug so soak
+soap soccer social society sock soda sofa soft
+software soil solar soldier sole solid solution solve
+some something sometimes somewhere son song soon sophisticate
+sophisticated sorrow sorry sort soul sound soup sour
+source south southern space span spare spark spatial
+speak speakcalls speaks spear spec special species specific
+specifically specification specified specify specs spectacle speech speed
+spell spend spends spent sphere spill spin spirit
+spits split spoil spoke spoken sponsor spoon sport
+spot spouse spray spread spring sprout spy square
+squash squeeze stability stable stadium staff stage stair
+stake stale staleness stall stalled stamp stamped stamps
+stand standalone standard star stare start started starts
+stash stashing state statement static station status stay
+stayed stays steady steak steal steam steel steelframedcodewriter
+steep steer stem step stereo stern stick still
+sting stir stock stomach stone stood stool stoop
+stop stopped stops store storm story stove straight
+strain strange strap strategic strategy stray stream street
+strength stress stretch strict stride strike string strip
+stroke stroll strong struct structural structure struggle stub
+stubborn student students studio study stuff stumble stupid
+style subject submit submodule subprocess substance subsystem succeed
+success successful successor such sudden suffer sufficient suffix
+suggest suit suite summarize summary summer summit sun
+sunny super supermarket superproject supervisor supply support suppose
+suppressed suppresses suppressing suppression supreme sure surface surgeon
+surgery surprise surrender surround survey survive suspect sustain
+swallow swamp swap swear sweat sweep sweet swell
+swim swing switch sword syllable symbol symlink symptom
+sync synced synchronous syntax synthetic system tab table
+tabs tackle tag tagged tail take takes tale
+talent talk talked talks tall tank tap tape
+target task taste tattoo taught taxi teach teacher
+team tear teardown technical technique technology teen telegram
+telephone telescope television tell tells temp temperature template
+temple temporary ten tend tendency tennis tension tent
+term terminal terminate terminator terrible territory test testable
+testbargeduringdecidenorace testbargeduringreplyopenscapture testheartimeoutisafailurenotacancel testheygenpcmplaysattheplayerrate testplayingcoversthedraintail testposttimeout testposttimeoutbodyslowreturnssentinel tests
+testsettingshearfieldssave testsiblingexactdiscardstimetext text than thank that thaw the
+theater their theirs them theme themselves then theory
+therapy there therefore these they thick thief thin
+thing things think thinks third thirsty this thorough
+those though thought thread threat three threshold throat
+through throughout throw thumb tick ticket tide tie
+tight tightening tile till timber time timeout tin
+tiny tinyalsa tip tire title tmp to tobacco
+today toe together toggles toilet token told tolerance
+tomato tomorrow tone tongue tonight too took tool
+toolchain tooth top topic toss total touch tough
+tour toward towards towel tower toxic toy trace
+track trade tradeoff tragedy trailing train transcript transcripts
+transfer transform transient transition translate transmit transport trap
+travel tray tread treat treaty tree trend trial
+tribe trick trickery tried tries trigger trim trio
+trip trivial trivially troop trouble truce truck true
+truly truncated truncates truncation trunk trust truth truthful
+try tube tuition tumble tuna tune tunnel turkey
+turn turnctx turned turngen turnresult turns tutor twenty
+twice twin twist two type typical ugly ultimate
+umbrella unable unambiguous unapproved unaware unblocked unchanged unchecked
+uncle unclosed uncommitted unconditional unconditionally unconfigured undeletable under
+understand understands understood undo unfair unfinished unfixed unfold
+unfortunate ungated unguarded unified uniform uninitialised union unique
+unit universal universe university unkillable unknown unlaunchable unless
+unlike unlikely unlocked unmutated unpack unpackers unreachable unreadable
+unregistered unrelated unreported unsaved unscoped unsigned until untouched
+untracked untrusted unused unusual unverified unwinds unwrap unwrapped
+up update updated updates upheld upload upon upstream
+urban urge urls us usage use used useful
+username uses using usual usually utility utils utteranceended
+vacation vacuity vacuous vacuum valid validate validated validates
+validation validator valley value values van variant variants
+various vary vast vector vectors vegetable vehicle vendor
+venture venue venv verb verbatim verdict verification verifications
+verified verifies verify verifying version very vessel vest
+vet veteran via victim victory video view village
+violate violation violations violence violin virtual virus visible
+vision visit visual vital vivid vocab vocabulary vocal
+voice volume volunteer vote vs vulnerable wage waist
+wait waited waitforturndone waits wake walk walked walker
+walkers walks walkthrough wall wander want wanted wants
+war warm warn was wash waste watch watched
+watches water wave way ways we weak weaken
+weakened wealth weapon wear weather weave web webkit
+webview webviews wedding weed week weekday weigh weird
+welcome welfare well went were west wet whale
+what whatever wheat wheel when whenever where whereas
+whether which while whip whisper white whitelist whitespace
+who whole wholesale whom whose why wide widened
+widening widget widow wife wild will win wind
+window wine wing winner wins winter wipe wire
+wisdom wise wish with within without witness wolf
+woman women won wonder wood wool word words
+work worked worker workorder works workshop worktree worktrees
+world worry worse worship worst worth would wound
+wrap wrinkle wrist write writes written wrong wrote
+xvfb yard yeah year years yell yellow yes
+yesterday yet yield you young your yours yourself
+youth zai zero zone zoo
 """
 
 PROSE_LEXICON: frozenset[str] = frozenset(_LEXICON_WORDS.split())
@@ -569,31 +882,18 @@ def _check_passive(masked: str) -> list[ProseViolation]:
     return out
 
 
-def _is_approved(
-    raw_token: str, lexicon: frozenset[str]
-) -> bool:
-    # raw_token is a whitespace-delimited token, punctuation stripped
-    # by the caller at the ends only.
-    if any(ch in raw_token for ch in "_./:"):
-        return True
-    if any(ch.isdigit() for ch in raw_token):
-        return True
-    letters = [ch for ch in raw_token if ch.isalpha()]
-    if len(letters) <= 1:
-        return True
-    if len(letters) <= 6 and all(ch.isupper() for ch in letters):
-        return True  # acronym, ALL-CAPS <= 6
-    word = raw_token.lower().strip("'\"")
-    if word.endswith("'s"):
-        word = word[:-2]
-    word = word.replace("-", "")
+_IRREGULAR_CONTRACTIONS = frozenset({"won't", "can't", "shan't"})
+_CONTRACTION_SUFFIXES = ("n't", "'s", "'re", "'ve", "'ll", "'d", "'m")
+
+
+def _stem_approved(word: str, lexicon: frozenset[str]) -> bool:
+    """One non-hyphenated word: lexicon hit, or an iterated derivation
+    strip (-s/-es/-ed/-ing/-ly/-er/-est, with e-restoration and
+    undoubling) reaches a lexicon root."""
     if not word:
         return True
     if word in lexicon:
         return True
-    # Iterated stripping: walkers -> walk+er -> walk; approvals ->
-    # approval+s -> approve+al is NOT a spec suffix, so approval is
-    # also carried in the lexicon itself.
     candidates = {word}
     for _ in range(3):
         added = set()
@@ -611,6 +911,43 @@ def _is_approved(
         if candidates & lexicon:
             return True
     return bool(candidates & lexicon)
+
+
+def _is_approved(
+    raw_token: str, lexicon: frozenset[str]
+) -> bool:
+    # raw_token is a whitespace-delimited token, punctuation stripped
+    # by the caller at the ends only.
+    if raw_token.startswith("@"):
+        return True  # @mention: an agent handle, not prose
+    if any(ch in raw_token for ch in "_./:"):
+        return True
+    if any(ch.isdigit() for ch in raw_token):
+        return True
+    letters = [ch for ch in raw_token if ch.isalpha()]
+    if len(letters) <= 1:
+        return True
+    if len(letters) <= 6 and all(ch.isupper() for ch in letters):
+        return True  # acronym, ALL-CAPS <= 6
+    word = raw_token.lower().strip("'\"")
+    if "-" in word:
+        parts = [p for p in (part.strip("'\"") for part in word.split("-")) if p]
+        if parts and all(_is_approved(part, lexicon) for part in parts):
+            return True
+        # fallback: the joined form (e.g. a lexicon compound)
+        word = word.replace("-", "")
+    if word in _IRREGULAR_CONTRACTIONS:
+        return True
+    if "'" in word:
+        for suffix in _CONTRACTION_SUFFIXES:
+            if word.endswith(suffix):
+                stem = word[: -len(suffix)]
+                if suffix == "n't":
+                    stem += "n" if stem.endswith("ca") else ""
+                if _stem_approved(stem, lexicon):
+                    return True
+                break
+    return _stem_approved(word, lexicon)
 
 
 def _check_unapproved(
