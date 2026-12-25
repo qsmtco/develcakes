@@ -28,15 +28,16 @@ def _uniq(prefix="spec69"):
     return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
-def _make_cfg():
+def _make_cfg(**overrides):
     from agent.config import AgentConfig, LLMProviderConfig
-    return AgentConfig(
+    kwargs = dict(
         providers={
             "openai": LLMProviderConfig(
                 name="openai",
                 base_url="https://api.openai.com/v1",
                 api_key="test-key",
                 default_model="gpt-4o",
+                caller="openai",
             )
         },
         default_provider="openai",
@@ -45,6 +46,8 @@ def _make_cfg():
         tool_timeout_seconds=30,
         auto_save_conversations=False,
     )
+    kwargs.update(overrides)
+    return AgentConfig(**kwargs)
 
 
 def _resp(content="Done.", tool_calls=None):
@@ -202,6 +205,52 @@ class TestProseGateRetry:
         result = rt._turn_results.get((sk, token))
         assert result is not None
         assert "passive_voice" in result.metadata.get("prose_violations", [])
+        rt.stop()
+
+
+class TestCorrectionInjectionOnWire:
+    def test_correction_injected_into_second_wire_messages(self, tmp_path):
+        """Audit MEDIUM #3: drive the REAL _call_llm -> _call_llm_once
+        (failover disabled) with the provider stubbed at the registry
+        boundary, and assert the correction string is present in the
+        SECOND wire messages. A mutant that breaks the
+        _pending_stuck_messages pop inside _call_llm_once fails here
+        while every _call_llm-mocked test stays green.
+        _on_text_delta stays None so the blocking branch runs."""
+        rt = AgentRuntime(_make_cfg(provider_failover_enabled=False))
+        rt.start()
+        sk = _uniq()
+        rt.create_conversation("Coder", sk, str(tmp_path))
+        assert rt._on_text_delta is None, "test must take the blocking branch"
+        complete = []
+        rt._on_response_complete = lambda sk2, t: complete.append(t)
+
+        wire_calls = []
+
+        class _StubProvider:
+            def call(self, **kwargs):
+                wire_calls.append(list(kwargs["messages"]))
+                if len(wire_calls) == 1:
+                    return _resp(OVER)
+                return _resp(LONG_OK)
+
+        with unittest.mock.patch(
+            "agent.runtime._get_provider", lambda caller: _StubProvider()
+        ):
+            rt._run_loop(sk, "say something")
+
+        assert len(wire_calls) == 2, f"expected one retry, got {len(wire_calls)}"
+        first_wire = [str(m.get("content", "")) for m in wire_calls[0]]
+        second_wire = [str(m.get("content", "")) for m in wire_calls[1]]
+        assert not any("prose note" in c for c in first_wire), first_wire
+        assert any("prose note" in c for c in second_wire), second_wire
+        assert any("over_limit" in c for c in second_wire), second_wire
+        # Injection rides the stuck-detection prefix after the system msg.
+        roles = [m.get("role") for m in wire_calls[1]]
+        assert roles[0] == "system", wire_calls[1]
+        assert "Stuck-detection intervention" in second_wire[1], second_wire
+        assert complete == [LONG_OK], complete
+        assert rt._prose_retries.get(sk, 0) == 1
         rt.stop()
 
 

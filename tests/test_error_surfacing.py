@@ -36,6 +36,12 @@ import uuid
 
 import pytest
 
+# Audit MEDIUM #4: the prose-card path constructs no widget —
+# AgentRuntimeHandler(None, None) with fake runtimes (verified by the
+# Debugger's headless probe). Opt out of the conftest display guard so
+# the card tests run in the headless battery.
+GTK_HEADLESS_SAFE = True
+
 from agent.callbacks import OnError
 from agent.runtime import CANCEL_MESSAGE, AgentRuntime, TurnStatus
 from models.conversation import Message, MessageRole
@@ -746,8 +752,12 @@ class TestFailedTurnPersistence:
         ):
             rt._run_loop(sk, "hello")  # FAILED → _terminate_turn → _auto_save
 
-        path = os.path.join(_config_dir(), "conversations", f"{sk}.json")
-        assert os.path.exists(path), f"expected persisted conversation at {path}"
+        from agent.persistence import conversation_store_name
+
+        path = os.path.join(
+            _config_dir(), "conversations",
+            conversation_store_name(sk, str(tmp_path)),
+        )
         assert os.path.exists(path), f"expected persisted conversation at {path}"
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -890,6 +900,74 @@ class TestProseLintFeedCard:
         h._on_response_complete("agent:coder", "first")
         h._on_response_complete("agent:coder", "first")
         assert len(feed.cards) == 1
+
+    def test_current_turn_token_posts_card(self):
+        """Audit MEDIUM #4: the current-token completion is carded."""
+        feed = _RecordingFeedHandler()
+        h = _make_prose_handler(feed, {
+            "prose_violations": ["over_limit"],
+            "prose_char_count": 1200,
+        })
+        token = object()
+        h._turn_tokens["agent:coder"] = token
+        h._on_response_complete("agent:coder", "long answer", token)
+        assert len(feed.cards) == 1
+
+    def test_stale_turn_token_posts_zero_cards(self):
+        """Audit MEDIUM #4: a stale-token completion drops the card,
+        mirroring the _do_response_complete guard."""
+        feed = _RecordingFeedHandler()
+        h = _make_prose_handler(feed, {
+            "prose_violations": ["over_limit"],
+            "prose_char_count": 1200,
+        })
+        current, stale = object(), object()
+        h._turn_tokens["agent:coder"] = current
+        h._on_response_complete("agent:coder", "late old answer", stale)
+        assert feed.cards == []
+        # The guard must not burn the dedup stamp: the real
+        # (current-token) completion still posts exactly one card.
+        h._on_response_complete("agent:coder", "long answer", current)
+        assert len(feed.cards) == 1
+
+    def test_failed_post_redelivery_still_posts_one_card(self):
+        """Audit MEDIUM #5: when add_card raises, no dedup stamp is
+        written, so redelivering the same completion posts exactly
+        one card once the feed recovers. Completion never breaks."""
+        metadata = {
+            "prose_violations": ["over_limit"],
+            "prose_char_count": 1200,
+        }
+        feed = _RecordingFeedHandler()
+        h = _make_prose_handler(feed, metadata)
+        exploding = _ExplodingFeedHandler()
+        h.set_feed_handler(exploding)
+        h._on_response_complete("agent:coder", "long answer")  # must not raise
+        assert exploding.cards == []
+        h.set_feed_handler(feed)
+        h._on_response_complete("agent:coder", "long answer")  # redelivery
+        assert len(feed.cards) == 1
+        h._on_response_complete("agent:coder", "long answer")  # duplicate
+        assert len(feed.cards) == 1
+
+    def test_new_result_object_after_eviction_still_posts(self):
+        """Audit MEDIUM #5: dedup keys on the held result object, so a
+        replacement result (the old one evicted) is never suppressed."""
+        feed = _RecordingFeedHandler()
+        h = _make_prose_handler(feed, {
+            "prose_violations": ["over_limit"],
+            "prose_char_count": 1200,
+        })
+        h._on_response_complete("agent:coder", "first answer")
+        assert len(feed.cards) == 1
+        # Next turn: a NEW result object replaces the old in the runtime.
+        second = _FakeTurnResult({
+            "prose_violations": ["over_limit"],
+            "prose_char_count": 1300,
+        })
+        h._runtimes["Coder"] = _FakeRuntimeWithResult("agent:coder", second)
+        h._on_response_complete("agent:coder", "second answer")
+        assert len(feed.cards) == 2
 
     def test_no_feed_handler_and_no_runtime_post_zero(self):
         # No feed handler wired → nothing (and no exception).

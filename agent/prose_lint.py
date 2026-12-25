@@ -28,7 +28,7 @@ SENTENCE_MAX_WORDS = 25
 MAX_REPORTED_VIOLATIONS = 12
 
 # ---------------------------------------------------------------- lexicon
-# Own-authored, generous common-English set (4773 words) — starter set
+# Own-authored, generous common-English set (4759 words) — starter set
 # extended by SPEC-69 lexicon tuning against the real transcript corpus.
 # NOT the ASD-STE100 list (copyrighted; not shipped).
 _LEXICON_WORDS = """
@@ -42,7 +42,7 @@ active activity actor actress actual actually acute ad
 adapt adaptor add added addition additions address addressed
 addresses adds adequate adhere adjacent adjudicate adjudicated adjudication
 admire admission admit admits admitted adopt adopted adoption
-advance advantage adventure adversarial adversarialdebugger adversarially advertise advice
+advance advantage adventure adversarial adversarially advertise advice
 advise advisory aerospace affair affect affirm afford afraid
 after afternoon again against agency agent ago agree
 ahead aid aim air aircraft airlines alarm album
@@ -467,7 +467,7 @@ readable readback readily reads ready real realistic really
 realm realpath reap rear reason reasoningeffort rebel rebuilt
 recall receive receivedat recent recess recipe recite reckless
 reckon reclaim recognition recognize recommend recommendation reconcile reconciled
-record recount recover recoverablesendfailure recovery recruit recycle red
+record recount recover recovery recruit recycle red
 redesign redirect redoing reduce refer reference references referencing
 refined reflect reform refrain refresh refreshes refrigerate refs
 refuge refusal refusals refuse refuted refuting regard regarding
@@ -543,7 +543,7 @@ squash squeeze stability stable stadium staff stage stair
 stake stale staleness stall stalled stamp stamped stamps
 stand standalone standard star stare start started starts
 stash stashing state statement static station status stay
-stayed stays steady steak steal steam steel steelframedcodewriter
+stayed stays steady steak steal steam steel
 steep steer stem step stereo stern stick still
 sting stir stock stomach stone stood stool stoop
 stop stopped stops store storm story stove straight
@@ -567,8 +567,7 @@ team tear teardown technical technique technology teen telegram
 telephone telescope television tell tells temp temperature template
 temple temporary ten tend tendency tennis tension tent
 term terminal terminate terminator terrible territory test testable
-testbargeduringdecidenorace testbargeduringreplyopenscapture testheartimeoutisafailurenotacancel testheygenpcmplaysattheplayerrate testplayingcoversthedraintail testposttimeout testposttimeoutbodyslowreturnssentinel tests
-testsettingshearfieldssave testsiblingexactdiscardstimetext text than thank that thaw the
+tests text than thank that thaw the
 theater their theirs them theme themselves then theory
 therapy there therefore these they thick thief thin
 thing things think thinks third thirsty this thorough
@@ -599,7 +598,7 @@ unregistered unrelated unreported unsaved unscoped unsigned until untouched
 untracked untrusted unused unusual unverified unwinds unwrap unwrapped
 up update updated updates upheld upload upon upstream
 urban urge urls us usage use used useful
-username uses using usual usually utility utils utteranceended
+username uses using usual usually utility utils
 vacation vacuity vacuous vacuum valid validate validated validates
 validation validator valley value values van variant variants
 various vary vast vector vectors vegetable vehicle vendor
@@ -609,7 +608,7 @@ vet veteran via victim victory video view village
 violate violation violations violence violin virtual virus visible
 vision visit visual vital vivid vocab vocabulary vocal
 voice volume volunteer vote vs vulnerable wage waist
-wait waited waitforturndone waits wake walk walked walker
+wait waited waits wake walk walked walker
 walkers walks walkthrough wall wander want wanted wants
 war warm warn was wash waste watch watched
 watches water wave way ways we weak weaken
@@ -651,11 +650,13 @@ _PASSIVE_RE = re.compile(
     r"\b(is|are|was|were|be|been|being)\s+\w+ed\b", re.IGNORECASE
 )
 
-# Non-Latin script ranges (spec §2.1). Verified against unicodedata at
-# implementation time: every sample char in the tests carries the named
-# script in unicodedata.name(). Deliberately NOT included: Latin
-# Extended / accents, General Punctuation, arrows (2190-21FF),
-# box-drawing (2500-257F), emoji — none of those trip non_english.
+# Non-Latin script ranges (spec §2.1), kept for naming the common cases
+# in violation details. The check is INVERTED (see _check_non_english):
+# any L* codepoint outside Latin is flagged even when it has no row
+# here, so a living script missing from this table cannot pass as
+# English. Deliberately NOT flagged: Latin Extended / accents,
+# General Punctuation, arrows (2190-21FF), box-drawing (2500-257F),
+# emoji — categories other than L* never trip non_english.
 _SCRIPT_RANGES: tuple[tuple[int, int, str], ...] = (
     (0x0370, 0x03FF, "Greek"),
     (0x0400, 0x04FF, "Cyrillic"),
@@ -678,6 +679,33 @@ _SCRIPT_RANGES: tuple[tuple[int, int, str], ...] = (
     (0x20000, 0x2A6DF, "CJK"),
 )
 
+# Latin blocks, exempt from the inverted check: Basic Latin (ASCII),
+# Latin-1 Supplement (accents), Latin Extended-A/B and Additional,
+# IPA Extensions, Spacing Modifier Letters, Combining Diacritical
+# Marks (Mn — also non-L*, but kept for clarity), and the Latin
+# letters inside Alphabetic Presentation Forms (FB00-FB06 ligatures).
+_LATIN_RANGES: tuple[tuple[int, int], ...] = (
+    (0x0041, 0x005A), (0x0061, 0x007A),          # A-Z, a-z
+    (0x00AA, 0x00AA), (0x00BA, 0x00BA),          # feminine/masculine ordinal
+    (0x00C0, 0x00FF),                            # Latin-1 letters
+    (0x0100, 0x024F),                            # Latin Extended-A/B
+    (0x0250, 0x02AF),                            # IPA Extensions
+    (0x02B0, 0x02FF),                            # Spacing Modifier Letters
+    (0x1D00, 0x1D7F),                            # Phonetic Extensions
+    (0x1E00, 0x1EFF),                            # Latin Extended Additional
+    (0x2071, 0x2071), (0x207F, 0x207F),          # superscript i / n
+    (0x2090, 0x209C),                            # subscript letters
+    (0x212A, 0x212B),                            # Kelvin / Angstrom signs
+    (0x2160, 0x2188),                            # Roman numerals (Nl)
+    (0x2C60, 0x2C7F),                            # Latin Extended-C
+    (0xA720, 0xA7FF),                            # Latin Extended-D
+    (0xAB30, 0xAB6F),                            # Latin Extended-E
+    (0xFB00, 0xFB06),                            # Latin ligatures
+)
+# Fullwidth letters (U+FF21-FF3A, U+FF41-FF5A) are deliberately NOT
+# exempt: presentation forms of ASCII, not Latin prose — the shipped
+# test flags fullwidth ｗｏｒｌｄ, and the Fullwidth range names them.
+
 
 @dataclasses.dataclass(frozen=True)
 class ProseViolation:
@@ -690,6 +718,7 @@ class ProseViolation:
 class ProseResult:
     char_count: int
     violations: tuple[ProseViolation, ...]
+    limit: int = HARD_LIMIT_CHARS
 
     @property
     def hard(self) -> tuple[ProseViolation, ...]:
@@ -705,17 +734,40 @@ class ProseResult:
         return not self.hard
 
     def correction_text(self) -> str:
-        """The retry message. Short by construction (<1000 chars) and
-        itself rule-compliant: every word is in PROSE_LEXICON or a
+        """The retry message, kept under the limit this result was
+        checked against: the number and the cap derive from
+        ``self.limit`` (audit MEDIUM #6 — under a configured smaller
+        limit the correction must not itself trip over_limit), and
+        truncation lands on a word boundary, never mid-word. Itself
+        rule-compliant: every word is in PROSE_LEXICON or a
         derivation, no forbidden construct, no passive be+ed."""
         rules = ", ".join(v.rule for v in self.hard) or "over_limit"
+        limit = self.limit if _valid_positive_int(self.limit) else HARD_LIMIT_CHARS
         text = (
             f"[prose note] Your last reply broke these rules: {rules}. "
             f"Reply again in plain English. Keep it under "
-            f"{HARD_LIMIT_CHARS} characters. Use short sentences "
+            f"{limit} characters. Use short sentences "
             f"with common approved words only."
         )
-        return text[:900]
+        # Cap comfortably under the limit; the full text is ~170 chars
+        # at the default limit, so this only bites for tiny limits or
+        # many hard rules. Under a small limit, fall back to a compact
+        # form that still names the rules and the real limit; cut at
+        # the last space before the cap (never mid-word).
+        cap = min(900, limit - 1) if limit > 1 else 0
+        if len(text) <= cap:
+            return text
+        # Progressively shorter forms; each still names the real limit.
+        for candidate in (
+            f"[prose note] {rules}. Under {limit} characters.",
+            f"{rules}. Under {limit}.",
+            f"Under {limit}.",
+            str(limit),
+        ):
+            if len(candidate) <= cap:
+                return candidate
+        cut = text.rfind(" ", 0, cap + 1)
+        return text[:cut] if cut > 0 else text[:cap]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -780,7 +832,10 @@ def _extension_words() -> frozenset[str]:
 
 
 # ---------------------------------------------------------------- masking
-_FENCE_RE = re.compile(r"```.*?```|~~~.*?~~~", re.DOTALL)
+# Closed fences first; an unclosed fence masks from its opening to
+# end-of-text, so truncated/streamed output cannot leak code into the
+# hard non_english rule (audit HIGH #1). Same-length masking either way.
+_FENCE_RE = re.compile(r"```.*?```|~~~.*?~~~|```.*|~~~.*", re.DOTALL)
 _INLINE_RE = re.compile(r"`[^`\n]*`")
 _URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 # Paths: a leading ./ ../ ~/ or /, a path with a file extension, or
@@ -819,10 +874,38 @@ def _script_name(codepoint: int) -> str | None:
     return None
 
 
+def _is_latin(codepoint: int) -> bool:
+    return any(lo <= codepoint <= hi for lo, hi in _LATIN_RANGES)
+
+
+def _non_english_script(ch: str) -> str | None:
+    """Script name if *ch* is a non-English letter, else None.
+
+    Inverted check (audit HIGH #2): flag every letter (unicodedata
+    category L*) that is not Latin, named from _SCRIPT_RANGES when a
+    row matches. Any other category — punctuation, symbols, marks,
+    emoji, box-drawing — is never flagged, so accented Latin prose
+    stays clean while Armenian/Georgian/Bengali/etc. cannot slip
+    through for lack of a table row. Fullwidth letters (category Ll)
+    are not in _LATIN_RANGES and are named via the Fullwidth row."""
+    codepoint = ord(ch)
+    named = _script_name(codepoint)
+    if named is not None:
+        return named
+    if not unicodedata.category(ch).startswith("L"):
+        return None
+    if _is_latin(codepoint):
+        return None
+    # Name from the Unicode char name when the table has no row:
+    # "GEORGIAN SMALL LETTER FI" -> "GEORGIAN".
+    words = unicodedata.name(ch, "").split()
+    return words[0] if words else "non-Latin"
+
+
 def _check_non_english(masked: str) -> list[ProseViolation]:
     seen: dict[str, tuple[int, str]] = {}
     for idx, ch in enumerate(masked):
-        script = _script_name(ord(ch))
+        script = _non_english_script(ch)
         if script is None or script in seen:
             continue
         line = masked.count("\n", 0, idx) + 1
@@ -998,7 +1081,8 @@ def check_prose(
         config = load_prose_config()
     char_count = len(text)
     if not config.enabled:
-        return ProseResult(char_count=char_count, violations=())
+        return ProseResult(char_count=char_count, violations=(),
+                           limit=config.limit)
 
     violations: list[ProseViolation] = []
     if char_count > config.limit:
@@ -1015,7 +1099,8 @@ def check_prose(
     violations.extend(_check_passive(masked))
     lexicon = PROSE_LEXICON | _extension_words()
     violations.extend(_check_unapproved(masked, lexicon))
-    return ProseResult(char_count=char_count, violations=tuple(violations))
+    return ProseResult(char_count=char_count, violations=tuple(violations),
+                       limit=config.limit)
 
 
 def prose_gate_decision(

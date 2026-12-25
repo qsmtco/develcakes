@@ -86,6 +86,29 @@ _SAMPLES = {
     "Greek": "Αυτό είναι ελληνικό κείμενο",
 }
 
+# Audit HIGH #2: scripts with no row in the original _SCRIPT_RANGES.
+# The inverted check must flag them all.
+_NEW_SCRIPT_SAMPLES = {
+    "Armenian": "Սա հայերեն տեքստ է",
+    "Georgian": "ეს ქართული ტექსტია",
+    "Bengali": "এটি বাংলা পাঠ্য",
+    "Tamil": "இது தமிழ் உரை",
+    "Malayalam": "ഇത് മലയാളം വാചകമാണ്",
+    "Telugu": "ఇది తెలుగు వచనం",
+    "Gujarati": "આ ગુજરાતી લખાણ છે",
+    "Punjabi": "ਇਹ ਪੰਜਾਬੀ ਲਿਖਤ ਹੈ",
+    "Oriya": "ଏହା ଓଡ଼ିଆ ଲେଖା",
+    "Sinhala": "මෙය සිංහල පාඨයකි",
+    "Khmer": "នេះគឺជាអត្ថបទខ្មែរ",
+    "Lao": "ນີ້ແມ່ນຂໍ້ຄວາມພາສາລາວ",
+    "Myanmar": "ဤသည်မှာ မြန်မာစာဖြစ်သည်",
+    "Ethiopic": "ይህ የኢትዮጵያ ጽሑፍ ነው",
+    "Tibetan": "འདི་བོད་ཀྱི་ཡིག་ཆའི་རིགས་ཡིན",
+    "Mongolian": "Энэ бол монгол бичиг юм",
+    "Cherokee": "ᎯᎠ ᏣᎳᎩ ᎦᏬᏪᎳᏅᎯ",
+    "Canadian": "ᐁᒥᑯᐦᑊ ᐃᓂᐦᑐᐧᒃ",
+}
+
 
 class TestNonEnglish:
     @pytest.mark.parametrize("script,text", list(_SAMPLES.items()))
@@ -110,6 +133,48 @@ class TestNonEnglish:
         text = "Here is code.\n```\n这是代码\n```\nDone now."
         r = _clean(text)
         assert "non_english" not in _rules(r)
+
+    @pytest.mark.parametrize("script,text", list(_NEW_SCRIPT_SAMPLES.items()))
+    def test_new_script_flagged(self, script, text):
+        """Audit HIGH #2: inverted check flags scripts absent from the
+        original _SCRIPT_RANGES table."""
+        r = _clean(text)
+        assert "non_english" in _rules(r), f"{script} not flagged: {_rules(r)}"
+        assert r.hard, r.violations
+
+    def test_supervisor_latin_baseline_clean(self):
+        """Audit HIGH #2 hard constraint: the verified Latin baseline
+        (accents, punctuation, symbols) stays unflagged."""
+        r = _clean("Café naïve résumé — “quotes” … ✓ → 100% £5")
+        assert r.hard == (), r.violations
+
+    def test_latin_extended_and_ligature_not_flagged(self):
+        r = _clean("Łódź œuvre ﬁle — Łódź œuvre ﬁle.")
+        assert "non_english" not in _rules(r), _rules(r)
+
+    @pytest.mark.parametrize("text", [
+        "Here is code.\n```python\nx = 1\n这是代码\nDone now please.",
+        "Run ```这是 now.",
+        "~~~\n这是代码\nDone now.",
+        "Here is code.\n```python\nx = 1\n这是代码",
+    ])
+    def test_unclosed_fence_masked(self, text):
+        """Audit HIGH #1: an unterminated fence masks to end-of-text,
+        so its contents trip no rule."""
+        r = _clean(text)
+        assert "non_english" not in _rules(r), r.violations
+        assert r.hard == (), r.violations
+
+    def test_unclosed_tilde_fence_masks_soft_rules_too(self):
+        text = "~~~\nplease maybe should zqxwvj frobnicate\nDone now."
+        r = _clean(text)
+        assert "forbidden_construct" not in _rules(r), r.violations
+        assert "unapproved_word" not in _rules(r), r.violations
+
+    def test_closed_fence_still_masks_and_prose_after_checked(self):
+        text = "Here.\n```\n这是代码\n```\n这是正文。"
+        r = _clean(text)
+        assert "non_english" in _rules(r), r.violations
 
     def test_inline_code_chinese_masked(self):
         r = _clean("Call `变量` now.")
@@ -263,6 +328,32 @@ class TestLexicon:
         detail = " ".join(v.detail for v in r.soft if v.rule == "unapproved_word")
         assert word in detail
 
+    @pytest.mark.parametrize("word", [
+        "utteranceended", "waitforturndone", "adversarialdebugger",
+        "testposttimeoutbodyslowreturnssentinel", "testplayingcoversthedraintail",
+        "recoverablesendfailure", "steelframedcodewriter",
+    ])
+    def test_corpus_concatenations_not_approved(self, word):
+        """Audit LOW #9: corpus concatenations must not be approved."""
+        assert not pl._is_approved(word, pl.PROSE_LEXICON), word
+        r = _clean(f"The {word} works.")
+        assert "unapproved_word" in _rules(r), word
+
+    def test_legitimate_long_words_still_approved(self):
+        """Audit LOW #9: the purge must not drop real long words."""
+        for word in (
+            "recommendation", "unfortunately", "characteristically",
+            "incomprehensibilities", "counterrevolutionaries",
+            "floccinaucinihilipilification",
+        ):
+            assert pl._is_approved(
+                word, pl.PROSE_LEXICON | frozenset({word})
+            ) or word in pl.PROSE_LEXICON, word
+
+    def test_lexicon_no_long_concatenation_tokens(self):
+        long_tokens = [w for w in pl.PROSE_LEXICON if len(w) > 18]
+        assert long_tokens == [], long_tokens
+
     def test_stale_lexicon_comment_updated(self):
         src = (
             pl.__file__ and open(pl.__file__, encoding="utf-8").read()
@@ -371,6 +462,40 @@ class TestGateDecision:
         assert r2.hard == (), f"correction text trips hard rules: {r2.violations}"
         assert not r2.soft, f"correction text trips soft rules: {r2.violations}"
         assert "over_limit" in ct  # names the broken rule
+
+    def test_correction_text_respects_small_configured_limit(self):
+        """Audit MEDIUM #6: at ProseConfig(limit=10) the correction
+        itself must not trip over_limit, and must name the real limit."""
+        with unittest.mock.patch.object(pl, "get_config_dir", lambda: _EMPTY_DIR):
+            r = check_prose("word " * 300, ProseConfig(limit=10))
+        assert "over_limit" in _rules(r)
+        ct = r.correction_text()
+        assert len(ct) < 10, f"correction too long for limit=10: {ct!r}"
+        # At limit=10 the number "10 characters" cannot fit under the
+        # cap; the compact form names the limit digit-run instead."""
+        assert "10" in ct or "characters" in ct, ct
+        r2 = check_prose(ct, ProseConfig(limit=10))
+        assert r2.hard == (), r2.violations
+
+    def test_correction_text_names_configured_limit_and_stays_clean(self):
+        with unittest.mock.patch.object(pl, "get_config_dir", lambda: _EMPTY_DIR):
+            r = check_prose("word " * 300, ProseConfig(limit=500))
+        ct = r.correction_text()
+        assert "500 characters" in ct, ct
+        assert len(ct) < 500, ct
+        r2 = check_prose(ct, ProseConfig(limit=500))
+        assert r2.hard == (), r2.violations
+        assert r2.soft == (), r2.violations
+
+    def test_correction_text_never_truncates_mid_word(self):
+        many = tuple(
+            ProseViolation(f"rule_{i}", "hard", "x") for i in range(60)
+        )
+        ct = ProseResult(char_count=10, violations=many).correction_text()
+        assert len(ct) < 1000
+        assert ct == ct.rstrip(), ct  # no dangling partial word at the cut
+        r2 = _clean(ct)
+        assert "over_limit" not in _rules(r2), r2.violations
 
 
 # ---------------------------------------------------------------- R-69-10

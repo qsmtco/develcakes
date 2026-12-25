@@ -309,13 +309,16 @@ class AgentRuntimeHandler(
         self._first_compaction_seen: dict[str, bool] = {}
         self._on_token_breakdown_extra: Callable | None = None
 
-        # SPEC-69 §2.4: session_key → id(TurnResult) of the terminal result
-        # for which a prose-lint card was already posted. The completion
+        # SPEC-69 §2.4: session_key → the terminal TurnResult object for
+        # which a prose-lint card was already posted. Holding the object
+        # itself (not its bare id()) keeps it alive, so a later result can
+        # never alias the stamp via a reused address; and the stamp is
+        # written only AFTER a successful add_card, so a failed post
+        # stays retryable on redelivery (audit MEDIUM #5). The completion
         # callback carries only (session_key, text) — TurnResult.metadata
-        # never reaches it — so the card path reads the terminal result back
-        # via get_last_turn_result(); this stamp makes "exactly one card per
-        # completed turn" hold even if the completion is delivered twice.
-        self._prose_card_posted: dict[str, int] = {}
+        # never reaches it — so the card path reads the terminal result
+        # back via get_last_turn_result().
+        self._prose_card_posted: dict[str, object] = {}
 
     def set_on_agent_start(self, cb: Callable[[str], None]) -> None:
         """Set callback fired when a local agent starts processing. Signature: cb(session_key)."""
@@ -1841,8 +1844,10 @@ class AgentRuntimeHandler(
         - The runtime's active-token result must be COMPLETED and carry a
           non-empty list under prose_violations; absent/empty/None
           metadata or a non-list value → nothing, no exception.
-        - Dedup: id(result) is stamped in _prose_card_posted BEFORE posting,
-          so a doubly-delivered completion posts exactly once per turn.
+        - Dedup: the result object itself is stamped in
+          _prose_card_posted AFTER a successful add_card, so a
+          doubly-delivered completion posts exactly once per turn while
+          a failed post stays retryable on redelivery (MEDIUM #5).
 
         The card is informational by construction: type ``agent_action``
         with NO file_path and NO needs_approval/accept/reject metadata —
@@ -1886,10 +1891,8 @@ class AgentRuntimeHandler(
         posted = getattr(self, "_prose_card_posted", None)
         if posted is None:
             return
-        result_id = id(result)
-        if posted.get(session_key) == result_id:
+        if posted.get(session_key) is result:
             return
-        posted[session_key] = result_id
 
         ordered = _prose_ordered_violations(violations)
         if not ordered:
@@ -1912,6 +1915,9 @@ class AgentRuntimeHandler(
             },
         )
         self._fh.add_card(card)
+        # Stamp AFTER the post succeeds: if add_card raised, no stamp is
+        # written, so a redelivery of this completion can still post.
+        posted[session_key] = result
         logger.info(
             "prose-lint card posted for %s: %d violation(s), char_count=%s",
             session_key, len(violations), metadata.get("prose_char_count"),
