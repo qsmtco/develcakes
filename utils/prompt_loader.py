@@ -175,6 +175,27 @@ def _get_agent_self_improvement_config(agent_role: str) -> dict:
     return get_default_si_config(can_write=False)
 
 
+def _prose_template_vars() -> dict[str, str]:
+    """Prose discipline values for system prompts (SPEC-69 PM directive
+    2026-12-25). Read from the app-owned prose config so prose.json
+    overrides stay consistent. Never raises: falls back to defaults."""
+    try:
+        from agent.prose_lint import load_prose_config
+        cfg = load_prose_config()
+        if not cfg.enabled:
+            return {"PROSE_LIMIT": "", "SENTENCE_MAX_WORDS": ""}
+        return {
+            "PROSE_LIMIT": str(cfg.limit),
+            "SENTENCE_MAX_WORDS": str(cfg.sentence_max_words),
+        }
+    except Exception:
+        from agent.prose_lint import HARD_LIMIT_CHARS, SENTENCE_MAX_WORDS
+        return {
+            "PROSE_LIMIT": str(HARD_LIMIT_CHARS),
+            "SENTENCE_MAX_WORDS": str(SENTENCE_MAX_WORDS),
+        }
+
+
 def compose_system_prompt(
     agent_name: str = "",
     agent_role: str = "",
@@ -236,6 +257,7 @@ def compose_system_prompt(
         variables = {
             "AGENT_NAME": agent_name or "",
             "TOOL_LIST": tool_list_str,
+            **_prose_template_vars(),
         }
         return fill_template(coder_only, variables)
 
@@ -387,6 +409,7 @@ def compose_system_prompt(
         "WORKFLOW_STATUS": awareness.get("WORKFLOW_STATUS", ""),
         "REVIEW_MODE": review_mode,
         "TOOL_LIST": tool_list_str,
+        **_prose_template_vars(),
     }
 
     result = fill_template(composed, variables)
