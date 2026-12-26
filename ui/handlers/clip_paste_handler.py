@@ -147,7 +147,18 @@ class ClipPasteHandler:
         # read the texture. False==EVENT_PROPAGATE convention is the
         # boolean signal protocol: True stops the event.
         try:
-            clipboard.read_texture_async(self._on_texture_ready)
+            clipboard.read_texture_async(None, self._on_texture_ready)
+        except TypeError:
+            # PyGObject signature variance: some stacks want the cancellable
+            # positional (None), some accept the callback alone. Try the
+            # two-arg form first (probed correct on this machine's GTK 4.14.5),
+            # fall back to the one-arg call on older bindings.
+            try:
+                clipboard.read_texture_async(self._on_texture_ready)
+            except Exception:
+                logger.exception("[clip-paste] reading the clipboard image failed")
+                self._nudge(f"{_STUCK_PREFIX} Could not read the image from the clipboard.")
+            return True
         except Exception:
             # Sync raise (e.g. clipboard disposed between detection and
             # read): failures normally arrive in the callback, but this
