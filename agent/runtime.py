@@ -1478,10 +1478,11 @@ class AgentRuntime:
 
         Project path, resolved context mode, budget window, role, tool
         names, review mode, the awareness cache token (``.crabcakes`` mtime
-        plus content hash), and the file-context slot: the project-root
-        mtime plus the tree fingerprint (file counts per top-level
-        directory), so add/remove inside subdirectories — invisible to the
-        root-only stat — still rebuild the prompt (audit BUG #1).
+        plus content hash), the app-owned prose config, and the file-context
+        slot: the project-root mtime plus the tree fingerprint (file counts
+        per top-level directory), so add/remove inside subdirectories —
+        invisible to the root-only stat — still rebuild the prompt
+        (audit BUG #1).
         """
         from agent.context import (
             _project_root_mtime,
@@ -1508,6 +1509,12 @@ class AgentRuntime:
         else:
             awareness = (0.0, "")
             file_slot = 0.0
+        try:
+            from agent.prose_lint import load_prose_config
+            _pc = load_prose_config()
+            prose_slot = (_pc.enabled, _pc.limit, _pc.sentence_max_words)
+        except Exception:
+            prose_slot = ()
         return (
             project,
             resolved,
@@ -1517,6 +1524,7 @@ class AgentRuntime:
             "off",
             awareness,
             file_slot,
+            prose_slot,
         )
 
     def _rebuild_system_prompt_if_inputs_changed(self, session_key: str) -> None:

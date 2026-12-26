@@ -2717,7 +2717,7 @@ class ProseViolation:            # frozen dataclass: rule, severity ("hard"|"sof
 class ProseResult:               # frozen dataclass: char_count, violations
     hard / soft / ok             # properties; ok == no hard violations
     correction_text() -> str     # the "[prose note] ..." retry message (<1000 chars, capped 900)
-class ProseConfig:               # frozen dataclass: limit=1000, sentence_max_words=25, enabled=True
+class ProseConfig:               # frozen dataclass: limit=1000, sentence_max_words=35, enabled=True
 def load_prose_config() -> ProseConfig
 def check_prose(text, config=None) -> ProseResult
 def prose_gate_decision(result, retries_used, config=None) -> str   # "pass" | "retry" | "flag"
@@ -2725,7 +2725,7 @@ def prose_gate_decision(result, retries_used, config=None) -> str   # "pass" | "
 
 **Policy owner (app-owned):** The prose policy is app-owned — the defaults
 live in `agent/prose_lint.py` (`HARD_LIMIT_CHARS = 1000`,
-`SENTENCE_MAX_WORDS = 25`, `MAX_REPORTED_VIOLATIONS = 12`, and the
+`SENTENCE_MAX_WORDS = 35`, `MAX_REPORTED_VIOLATIONS = 12`, and the
 own-authored `PROSE_LEXICON`). An optional override is read exclusively
 from the app config dir: `<get_config_dir()>/prose.json` (via
 `load_prose_config()`) and `<get_config_dir()>/prose-words.txt`

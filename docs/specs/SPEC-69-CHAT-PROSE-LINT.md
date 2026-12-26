@@ -84,7 +84,7 @@ extend the lexicon, but no project-supplied file is consulted.
 """
 
 HARD_LIMIT_CHARS = 1000
-SENTENCE_MAX_WORDS = 25
+SENTENCE_MAX_WORDS = 35
 MAX_REPORTED_VIOLATIONS = 12
 
 

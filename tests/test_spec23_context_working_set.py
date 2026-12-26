@@ -403,3 +403,27 @@ def test_fingerprint_catches_rename_within_subdir(tmp_path):
 
     assert rt._system_prompt_fingerprint(conv) != before_a
     assert _project_tree_fingerprint(str(tmp_path))[1] == counts_a
+
+
+def test_fingerprint_changes_with_prose_config(tmp_path, monkeypatch):
+    """Editing prose.json must rebuild the prompt mid-session: the prose
+    slot (enabled, limit, sentence_max_words) joins the fingerprint."""
+    import agent.prose_lint as pl
+
+    app_cfg = tmp_path / "appcfg"
+    app_cfg.mkdir()
+    monkeypatch.setattr(pl, "get_config_dir", lambda: str(app_cfg))
+
+    rt, _sk, conv = _runtime(str(tmp_path))
+
+    (app_cfg / "prose.json").write_text(
+        json.dumps({"limit": 731, "sentence_max_words": 13}), encoding="utf-8"
+    )
+    before_a = rt._system_prompt_fingerprint(conv)
+    before_b = rt._system_prompt_fingerprint(conv)
+    assert before_a == before_b
+
+    (app_cfg / "prose.json").write_text(
+        json.dumps({"limit": 900, "sentence_max_words": 13}), encoding="utf-8"
+    )
+    assert rt._system_prompt_fingerprint(conv) != before_a

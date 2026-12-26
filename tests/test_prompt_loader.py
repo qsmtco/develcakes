@@ -264,7 +264,7 @@ class TestVariableContractIntegration:
         provided_vars = {
             "AGENT_NAME", "PROJECT_PATH", "PROJECT_NAME",
             "TEAM_ROSTER", "CURRENT_STATE", "PROJECT_MEMORY",
-            "REVIEW_MODE", "TOOL_LIST",
+            "REVIEW_MODE", "TOOL_LIST", "PROSE_LIMIT", "SENTENCE_MAX_WORDS",
         }
 
         unresolved = template_vars - provided_vars
@@ -279,7 +279,7 @@ class TestVariableContractIntegration:
         provided_vars = {
             "AGENT_NAME", "PROJECT_PATH", "PROJECT_NAME",
             "TEAM_ROSTER", "CURRENT_STATE", "PROJECT_MEMORY",
-            "REVIEW_MODE", "TOOL_LIST",
+            "REVIEW_MODE", "TOOL_LIST", "PROSE_LIMIT", "SENTENCE_MAX_WORDS",
         }
 
         unresolved = template_vars - provided_vars
@@ -567,3 +567,43 @@ class TestSystemPromptBudget:
             )
             assert "Project Readme" in prompt
             assert "Agent Specs" in prompt
+
+
+class TestProseLimitInSystemPrompt:
+    """Prose limit numbers ride every system prompt (work order 2026-12-25)."""
+
+    def _isolate_prose_config(self, tmp_path, monkeypatch, payload):
+        import json
+
+        import agent.prose_lint as pl
+
+        (tmp_path / "prose.json").write_text(json.dumps(payload), encoding="utf-8")
+        monkeypatch.setattr(pl, "get_config_dir", lambda: str(tmp_path))
+
+    def test_compose_includes_prose_limit(self, tmp_path, monkeypatch):
+        self._isolate_prose_config(
+            tmp_path, monkeypatch, {"limit": 731, "sentence_max_words": 13}
+        )
+        prompt = compose_system_prompt(agent_name="TestAgent")
+        assert "## Reply Length" in prompt
+        assert "731" in prompt
+        assert "13 words" in prompt
+
+    def test_coder_prompt_includes_prose_limit(self, tmp_path, monkeypatch):
+        self._isolate_prose_config(
+            tmp_path, monkeypatch, {"limit": 731, "sentence_max_words": 13}
+        )
+        prompt = compose_system_prompt(agent_name="Coder", agent_role="coder")
+        assert "## Reply Length" in prompt
+        assert "731" in prompt
+        assert "13 words" in prompt
+
+    def test_prose_disabled_omits_numbers(self, tmp_path, monkeypatch):
+        self._isolate_prose_config(
+            tmp_path,
+            monkeypatch,
+            {"enabled": False, "limit": 731, "sentence_max_words": 13},
+        )
+        prompt = compose_system_prompt(agent_name="TestAgent")
+        assert "731" not in prompt
+        assert "13 words" not in prompt

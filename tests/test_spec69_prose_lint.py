@@ -486,10 +486,10 @@ class TestSoftRules:
             check_prose(123)  # type: ignore[arg-type]
 
     def test_sentence_boundary(self):
-        ok_sentence = " ".join(["word"] * 25) + "."
+        ok_sentence = " ".join(["word"] * 35) + "."
         r = _clean(ok_sentence)
         assert "sentence_length" not in _rules(r)
-        bad = " ".join(["word"] * 26) + "."
+        bad = " ".join(["word"] * 36) + "."
         assert "sentence_length" in _rules(_clean(bad))
 
 
