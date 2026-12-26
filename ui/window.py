@@ -44,6 +44,7 @@ from ui.views.agent_dashboard import AgentDashboard
 from ui.handlers.chat_handler import ChatHandler
 from ui.handlers.file_tree_handler import FileTreeHandler
 from ui.handlers.media_handler import MediaHandler
+from ui.handlers.clip_paste_handler import ClipPasteHandler
 from ui.handlers.project_handler import ProjectHandler
 from ui.handlers.activity_handler import ActivityHandler
 from ui.handlers.collab_handler import CollabHandler
@@ -75,6 +76,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self._chat_handler = None
         # Media handler — owns STT + improve (Phase 4)
         self._media_handler = None
+        # Clip-paste handler — SPEC-70: Ctrl+V image paste into the input
+        self._clip_paste_handler = None
         # Input toolbar handler — owns find/replace, spell check, file I/O (Phase 5)
         self._input_toolbar_handler = None
         # AgentRuntime handler — owns special agent runtimes (Phase 1.4)
@@ -360,6 +363,27 @@ class MainWindow(Gtk.ApplicationWindow):
             improve_module=__import__("utils.improve", fromlist=["improve"]),
             GLib_module=GLib,
         )
+
+        # Clip-paste handler — SPEC-70: Ctrl+V image paste into the input.
+        # Refusal nudges surface as System bubbles on the CURRENT tab
+        # (mirrors _show_feed_send_error); the handler itself never renders.
+        def _clip_paste_nudge(text):
+            try:
+                if self._chat_render_handler is None:
+                    return
+                session_key = self._main_content.get_current_session_key()
+                self._chat_render_handler.render_sync("System", text, session_key)
+            except Exception:
+                logger.exception("[clip-paste] Could not surface the paste nudge")
+
+        self._clip_paste_handler = ClipPasteHandler(
+            main_content=self._main_content,
+            GLib_module=GLib,
+            Gdk_module=Gdk,
+            Gtk_module=Gtk,
+            nudge_fn=_clip_paste_nudge,
+        )
+        self._clip_paste_handler.attach(self._main_content.user_input)
 
         # Input toolbar handler — owns find/replace, spell check, file I/O (Phase 5)
         from ui.handlers.input_toolbar_handler import InputToolbarHandler
