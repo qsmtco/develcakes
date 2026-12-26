@@ -257,6 +257,49 @@ class TestLexicon:
         r = _clean(f"Token {token} stays.")
         assert "unapproved_word" not in _rules(r), _rules(r)
 
+    @pytest.mark.parametrize("trailer", list(": . ~ + = | / @ % ^ & ; , ! ?".split()))
+    def test_paren_terminator_leak_chars(self, trailer):
+        # SPEC-69 fix-round Item 1: every trailing char absent from the
+        # old strip set leaked the closing paren ("(none)." -> "none)").
+        r = _clean(f"The result was (none){trailer} Next sentence here.")
+        detail = " ".join(v.detail for v in r.soft if v.rule == "unapproved_word")
+        assert "none)" not in detail, (trailer, detail)
+        assert "unapproved_word" not in _rules(r), (trailer, _rules(r), detail)
+
+    @pytest.mark.parametrize("text", [
+        "value (none)",
+        "no hard violations (none), soft only",
+        "(none);",
+        "(none)!",
+        "no hard violations (none). Next sentence.",
+        "The result was (none).",
+    ])
+    def test_must_stay_clean_set(self, text):
+        r = _clean(text)
+        assert "unapproved_word" not in _rules(r), (text, _rules(r))
+
+    @pytest.mark.parametrize("token", [
+        "don't", "read-only", "agent:coder", "v1.2", "a_b",
+    ])
+    def test_word_internal_punctuation_survives_strip(self, token):
+        r = _clean(f"Token {token} stays.")
+        assert "unapproved_word" not in _rules(r), (token, _rules(r))
+
+    @pytest.mark.parametrize("raw,expected", [
+        ("(none).", "none"),
+        ("(none):", "none"),
+        ("(none)~", "none"),
+        ("'quoted'", "quoted"),
+        ("\"don't\"", "don't"),
+        ("[read-only],", "read-only"),
+        ("v1.2", "v1.2"),
+        ("a_b!", "a_b"),
+        ("...", ""),
+        ("", ""),
+    ])
+    def test_strip_token_edges(self, raw, expected):
+        assert pl._strip_token_edges(raw) == expected
+
     def test_unknown_plain_word_flagged_soft(self):
         r = _clean("The frobnicate works.")
         assert "unapproved_word" in _rules(r)
@@ -363,6 +406,17 @@ class TestLexicon:
         ]
         assert comment and "~700" not in comment[0], comment
 
+    @pytest.mark.parametrize("word", [
+        "fri", "georgian", "timestamp", "thursday", "datetime", "sun",
+    ])
+    def test_work_order_new_words_approved(self, word):
+        # SPEC-69 fix-round Item 4: genuinely common words seen in the
+        # wild (fri/georgian/timestamp from the triggering card, plus
+        # the thursday/timestamp line neighbours in the lexicon) must
+        # be approved. Kept narrow — no junk sink (LOW #9 stays green).
+        assert pl._is_approved(word, pl.PROSE_LEXICON), word
+        assert len(word) <= 18
+
     def test_extension_words_honoured(self, tmp_path, monkeypatch):
         (tmp_path / "prose-words.txt").write_text(
             "# comment\nfrobnicate\n", encoding="utf-8"
@@ -391,6 +445,29 @@ class TestSoftRules:
     def test_active_voice_not_flagged(self):
         r = _clean("The agent changed the file.")
         assert "passive_voice" not in _rules(r)
+
+    @pytest.mark.parametrize("text", [
+        "The handler is wired.",
+        "The page is served.",
+        "The branch is uncommitted.",
+        "The tree is stale.",
+        "The tests are fixed.",
+    ])
+    def test_adjectival_participle_not_flagged(self, text):
+        # SPEC-69 fix-round Item 3: adjectival predicates (state, not
+        # an action done to the subject) must not flag passive_voice.
+        r = _clean(text)
+        assert "passive_voice" not in _rules(r), (text, r.violations)
+
+    def test_adjectival_by_phrase_still_flagged(self):
+        # A by-agent phrase keeps the passive reading even for a verb
+        # whose bare form is adjectival here.
+        r = _clean("The file was changed by the agent.")
+        assert "passive_voice" in _rules(r)
+
+    def test_true_passive_other_verbs_still_flagged(self):
+        r = _clean("The report was reviewed by the supervisor.")
+        assert "passive_voice" in _rules(r)
 
     def test_plain_english_passes(self):
         r = _clean("The file is ready. Open it and check the change.")

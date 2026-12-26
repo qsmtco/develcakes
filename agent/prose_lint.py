@@ -163,7 +163,7 @@ cushion custody custom customary cut cute cuts cwd
 cycle dad daemon daily damage damp dance danger
 dangling dare dark darling data database date daughter
 dawn day days dead deal dealer death debate
-debris debt debug debugger dec decade decay december
+debris debt debug debugger dec decade decay december datetime
 decide decision decisive deck decl declare decline decorate
 decrease dedicated dedupe deemed deep deer default defaults
 defeat defect defective defects defence defend defensive defer
@@ -248,7 +248,7 @@ forbidden force forced forecast foreign forest forge forget
 forgive fork form formal format formatting former forsake
 fort forth fortune forty forum forward fossil foster
 foul found four fraction fragile fragment frame framework
-free freeze frequent fresh friction friend friends frighten
+free freeze frequent fresh fri friction friend friends frighten
 frog from front frost fruit fuel fulfill full
 fully fumble fun func function fund funeral funny
 fur furious furnish furniture further furthermore future fuzz
@@ -257,7 +257,7 @@ garage garbage garden garlic garment gas gasp gate
 gateway gather gave gaze gear gem gen gender
 gene general generally generate generated generation generic generous
 genius genre gentle genuine gesture get getaddrinfo gets
-ghost giant gift giggle gill gimlet girl git
+georgian ghost giant gift giggle gill gimlet girl git
 github give given gives glad glance glare glass
 gleam glean glib glide glimpse glob global globe
 gloom glory glove glow glue gluten go goal
@@ -500,7 +500,7 @@ rule rules run runack running runs runtime rural
 rush russian sack sad saddle safe safeguard safety
 said sail saint sake salad salary sale salmon
 salon salt salute same sample sanction sand sandbox
-santiago sarah sat satellite satisfaction satisfied satisfy saturday
+santiago sarah sat satellite satisfaction satisfied satisfy saturday sun
 sauce saudi save saw say says scale scan
 scandal scarcity scared scatter scenario scene schedule scheme
 scholar school science scissors scope score scorn scout
@@ -575,7 +575,7 @@ those though thought thread threat three threshold throat
 through throughout throw thumb tick ticket tide tie
 tight tightening tile till timber time timeout tin
 tiny tinyalsa tip tire title tmp to tobacco
-today toe together toggles toilet token told tolerance
+thursday timestamp today toe together toggles toilet token told tolerance
 tomato tomorrow tone tongue tonight too took tool
 toolchain tooth top topic toss total touch tough
 tour toward towards towel tower toxic toy trace
@@ -646,8 +646,24 @@ _FORBIDDEN_RES = tuple(
     for phrase in _FORBIDDEN
 )
 
+# Adjectival participles (SPEC-69 fix-round Item 3): be + -ed where
+# the participle predicates a state/property of the subject, not an
+# action done to it — "is wired", "is served", "is uncommitted".
+# Measured against the transcript corpus with
+# scratch/spec69_passive_measure.py; the adjectival set below is the
+# conservative core justified by that probe plus the triggering card.
+# A following "by ..." phrase keeps the passive reading and still
+# flags (see _check_passive).
+_ADJECTIVAL_PARTICIPLES = frozenset({
+    "wired", "served", "uncommitted", "fixed", "committed", "unfixed",
+    "broken", "done", "finished", "closed", "stuck", "blocked",
+    "available", "visible", "hidden", "present", "absent", "prepared",
+    "configured", "installed", "removed", "added", "changed",
+    "updated", "verified", "approved", "rejected", "merged",
+})
 _PASSIVE_RE = re.compile(
-    r"\b(is|are|was|were|be|been|being)\s+\w+ed\b", re.IGNORECASE
+    r"\b(is|are|was|were|be|been|being)\s+(\w+ed)\b\s*(by\b)?",
+    re.IGNORECASE,
 )
 
 # Non-Latin script ranges (spec §2.1), kept for naming the common cases
@@ -956,6 +972,12 @@ def _check_forbidden(masked: str) -> list[ProseViolation]:
 def _check_passive(masked: str) -> list[ProseViolation]:
     out: list[ProseViolation] = []
     for m in _PASSIVE_RE.finditer(masked):
+        # Adjectival participles predicate a state, not an action —
+        # skip unless a "by ..." agent phrase restores the passive
+        # reading (SPEC-69 fix-round Item 3).
+        participle = m.group(2).lower()
+        if participle in _ADJECTIVAL_PARTICIPLES and not m.group(3):
+            continue
         out.append(ProseViolation(
             rule="passive_voice", severity="soft",
             detail=f"possible passive voice: {m.group(0)!r}",
@@ -1033,16 +1055,39 @@ def _is_approved(
     return _stem_approved(word, lexicon)
 
 
+def _strip_token_edges(raw: str) -> str:
+    """Peel a leading/trailing non-alphanumeric run, order-independently.
+
+    The old two-pass strip (fixed char set, then ``rstrip(".!?")``)
+    leaked the closing paren whenever ANY char absent from the set
+    sat between it and the word — ``(none).``, ``(none):``, ``(none)~``
+    all tokenized to ``none)`` (SPEC-69 fix-round Item 1). Peeling to a
+    fixed point in one loop is immune to ordering. Word-internal
+    punctuation survives: peeling stops at the first alphanumeric, so
+    ``don't`` keeps its apostrophe and a trailing ``'`` (quote) is
+    removed only when it is not followed by a letter (``'word`` vs
+    ``words'``). Digits count as token characters, so ``v1.2`` and
+    ``a_b`` are never truncated; ``_is_approved`` then always-allows
+    them via its ``_./:``/digit rules. A leading ``@`` is retained so
+    an @mention still reaches ``_is_approved``'s always-allow rule.
+    """
+    lo, hi = 0, len(raw)
+    if len(raw) > 1 and raw[0] == "@" and (raw[1].isalnum() or raw[1] == "_"):
+        lo = 1
+    while lo < hi and not (raw[lo].isalnum() or raw[lo] == "_"):
+        lo += 1
+    while hi > lo and not (raw[hi - 1].isalnum() or raw[hi - 1] == "_"):
+        hi -= 1
+    return raw[lo:hi]
+
+
 def _check_unapproved(
     masked: str, lexicon: frozenset[str]
 ) -> list[ProseViolation]:
     unknown: list[str] = []
     seen: set[str] = set()
     for raw in masked.split():
-        token = raw.strip("()[]{}<>\"'*#,;!?")
-        # Strip a trailing sentence terminator left attached by split;
-        # internal '.'/'/' stay (always-allow) via _is_approved.
-        token = token.rstrip(".!?")
+        token = _strip_token_edges(raw)
         if not token:
             continue
         if _is_approved(token, lexicon):

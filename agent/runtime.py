@@ -2237,7 +2237,29 @@ class AgentRuntime:
                 # as before. judge_armed is evaluated once: max_iter only ever
                 # grows, so it cannot re-arm after a disable.
                 judge_armed = hard_cap > max_iter
-                while iteration < max_iter or judge_armed:
+                # SPEC-69 fix-round Item 2: a prose retry (hard prose
+                # violation, budget fresh) queues its correction in
+                # _pending_stuck_messages and `continue`s WITHOUT
+                # consuming a tool iteration. If the over-limit reply
+                # landed exactly at iteration == max_iter, the bare
+                # guard exits and the post-loop FAILED block kills the
+                # turn — the correction is never sent (proven by
+                # test_retry_fires_at_iteration_boundary_judge_disarmed).
+                # Admit extra passes while a retry is pending; the
+                # counter is spent on the firing pass, so this cannot
+                # spin: the retried reply either passes/flags (turn
+                # returns inside the pass) or spends the budget, after
+                # which the next over-limit reply flags in-pass.
+                prose_retry_pending = False
+                while (
+                    iteration < max_iter
+                    or judge_armed
+                    or (
+                        prose_retry_pending
+                        and self._prose_retries.get(session_key, 0) > 0
+                        and self._pending_stuck_messages.get(session_key)
+                    )
+                ):
                     # Check cancellation before each iteration
                     with self._lock:
                         if session_key in self._cancelled:
@@ -2530,6 +2552,7 @@ class AgentRuntime:
                                     self._prose_retries[session_key] = (
                                         self._prose_retries.get(session_key, 0) + 1
                                     )
+                                    prose_retry_pending = True
                                     turn_text_segments.clear()
                                     try:
                                         conv.messages.remove(_prose_empty_persisted)
@@ -2723,6 +2746,7 @@ class AgentRuntime:
                             self._prose_retries[session_key] = (
                                 self._prose_retries.get(session_key, 0) + 1
                             )
+                            prose_retry_pending = True
                             turn_text_segments.clear()
                             try:
                                 conv.messages.remove(_prose_persisted_msg)

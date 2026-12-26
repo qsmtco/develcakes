@@ -253,6 +253,53 @@ class TestCorrectionInjectionOnWire:
         assert rt._prose_retries.get(sk, 0) == 1
         rt.stop()
 
+    def test_retry_fires_at_iteration_boundary_judge_disarmed(self, tmp_path):
+        """SPEC-69 fix-round Item 2: primary text-only path at the
+        loop guard. With the SPEC-60 judge disarmed (hard cap <= soft
+        line) and max_tool_iterations=1, the over-limit first reply
+        lands at iteration == max_iter. The prose retry must still
+        fire (a prose retry is not a tool iteration): two wire calls,
+        the second carrying the correction, delivered text corrected.
+        Pre-fix the guard `iteration < max_iter` exits right after the
+        retry `continue`, so the correction is never sent and the
+        turn dies FAILED — indistinguishable from a spent-budget flag
+        on the card alone."""
+        rt = AgentRuntime(_make_cfg(
+            provider_failover_enabled=False,
+            max_tool_iterations=1,
+            tool_iteration_hard_cap=1,
+        ))
+        rt.start()
+        sk = _uniq()
+        rt.create_conversation("Coder", sk, str(tmp_path))
+        assert rt._on_text_delta is None, "test must take the blocking branch"
+        complete = []
+        rt._on_response_complete = lambda sk2, t: complete.append(t)
+
+        wire_calls = []
+
+        class _StubProvider:
+            def call(self, **kwargs):
+                wire_calls.append(list(kwargs["messages"]))
+                if len(wire_calls) == 1:
+                    return _resp(OVER)
+                return _resp(LONG_OK)
+
+        with unittest.mock.patch(
+            "agent.runtime._get_provider", lambda caller: _StubProvider()
+        ):
+            rt._run_loop(sk, "say something")
+
+        assert len(wire_calls) == 2, (
+            f"prose retry dead at the iteration boundary: "
+            f"{len(wire_calls)} wire call(s), complete={complete!r}"
+        )
+        second_wire = [str(m.get("content", "")) for m in wire_calls[1]]
+        assert any("prose note" in c for c in second_wire), second_wire
+        assert complete == [LONG_OK], complete
+        assert rt._prose_retries.get(sk, 0) == 1
+        rt.stop()
+
 
 class TestEmptyFollowupRetry:
     def test_long_tool_segment_retries_and_pairing_intact(self, tmp_path):
