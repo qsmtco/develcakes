@@ -121,6 +121,22 @@ Consequential methods (`exec_command`, `write_file`, `edit_file`) resolve **only
 after the human approves a native approval card**. Never poll, never assume
 success — await the Promise or listen for the `develcakes:result` event.
 
+### Questionnaire pattern (SPEC-71 reporting)
+
+Declare every reporting control on the section element with
+`data-live-report='<entity-escaped JSON>'` — one control per question, and use
+the control kind that fits the answer:
+
+- `values` — enum: select, radio, checkbox (prefix each value with the tag you
+  will parse back, e.g. `surveyor: evenings`)
+- `text` — free text, or a slider sent as text on Send
+- `actions` — button; add `"point": true` only for click-coordinates
+
+Emit **one question per live fence**, as the entire message, rule 1 applies.
+The answer returns next turn as a `report_interaction` delivery — record it
+and continue to the next question. At the end, summarize every answer in one
+message. Keep descriptions inside the section, never before or after the fence.
+
 ---
 
 ## 5. Images
