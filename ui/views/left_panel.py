@@ -21,6 +21,7 @@ from utils.projects import load_members
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from ui.views.canvases_tab import CanvasesTab
     from ui.views.feed_tab import FeedTab
 
 
@@ -124,6 +125,8 @@ class LeftPanel(Gtk.Box):
 
         # FeedTab reference — set via set_feed_tab() before any project opens
         self._feed_tab = None  # type: FeedTab | None
+        # CanvasesTab reference — set via set_canvases_tab() (SPEC-72)
+        self._canvases_tab = None  # type: CanvasesTab | None
         self._projects_nested_notebook = None  # type: Gtk.Notebook | None
         self._is_project_view_open = False     # guard: prevents double-open // double-close
 
@@ -464,7 +467,14 @@ class LeftPanel(Gtk.Box):
         """Return the FeedTab reference."""
         return self._feed_tab
 
-    def open_project_view(self, feed_tab: FeedTab) -> None:
+    def set_canvases_tab(self, canvases_tab) -> None:
+        """Store CanvasesTab reference. Called by window before any project opens."""
+        self._canvases_tab = canvases_tab
+
+    def get_canvases_tab(self):
+        return self._canvases_tab
+
+    def open_project_view(self, feed_tab: FeedTab, canvases_tab) -> None:
         """
         Open project view: create nested Notebook in Projects tab, reparent FileTree into it.
 
@@ -500,6 +510,12 @@ class LeftPanel(Gtk.Box):
         feed_box.set_vexpand(True)
         feed_box.append(feed_tab)
         nested_nb.append_page(feed_box, Gtk.Label(label="Feed"))
+
+        # Tab C: Canvases (SPEC-72) — wrapped in a Box for symmetry
+        canvases_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        canvases_box.set_vexpand(True)
+        canvases_box.append(canvases_tab)
+        nested_nb.append_page(canvases_box, Gtk.Label(label="Canvases"))
 
         # Replace Stack "open" page content with nested Notebook, then show "open" page
         self._projects_open_page.append(nested_nb)
@@ -538,8 +554,13 @@ class LeftPanel(Gtk.Box):
             if feed_page is not None and self._feed_tab is not None:
                 feed_page.remove(self._feed_tab)
 
+            # Unparent CanvasesTab from canvases_box before removing the page
+            canvases_page = nested_nb.get_nth_page(2)
+            if canvases_page is not None and self._canvases_tab is not None:
+                canvases_page.remove(self._canvases_tab)
+
             # Remove pages using Notebook API (reverse order to keep indices valid)
-            # Page 1 = Feed tab, Page 0 = File Tree tab
+            # Page 2 = Canvases tab, Page 1 = Feed tab, Page 0 = File Tree tab
             n_pages = nested_nb.get_n_pages()
             for i in range(n_pages - 1, -1, -1):
                 nested_nb.remove_page(i)

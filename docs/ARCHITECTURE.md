@@ -2865,6 +2865,54 @@ attribute or `fullbleed=True` kwarg, kwarg wins) renders top-level verbatim.
 grouped rows. A box whose first row is live shows no copy button (copy would
 yield the JSON payload source); prose-first boxes keep it.
 
+### 3.21zg SPEC-72 canvas storage + Canvases tab (`utils/canvas_store.py`, `render/canvases_html.py`, `ui/views/canvases_surface.py`, `ui/views/canvases_tab.py`)
+
+**Storage.** Every successful `canvas()` call also persists the HTML to
+`<project>/.crabcakes/canvases/<slug>.html` (SPEC-GROUP-AGENT-TOOLS §1 "Out" row
+superseded). `utils/canvas_store.py` is a pure store modeled on
+`tool_output_store`: realpath containment (refusal means *escaping*, not any
+symlink), lexists-symlink refusal on final+tmp, unique per-write tmp
+(`.<slug>.<pid>.<tid>.tmp`), fsync + `os.replace`, `.gitignore` entry appended
+LAST in its own try (a gitignore failure never fails a landed save; helper
+called on every save, whole-line idempotent, duplicate-append race accepted
+per feed precedent). Guard order is normative: non-str/empty `project_path`
+first, then slug+types, then containment, then fs work in
+`try/except (OSError, RuntimeError)`. Never raises for expected conditions.
+`read_canvas` re-checks the 512 KiB cap; `delete_canvas` is idempotent and
+refuses symlink finals. Orphan unique-tmp files are inert litter (no reaper).
+
+**Persist rule.** `agent/group_tools.py:canvas()` persists ONLY on a successful
+tab open (after `_canvas_cb` returns a success `ToolResult`), appends
+` (saved to .crabcakes/canvases/<slug>.html)` to the output, and fires the
+post-save callback (`set_canvas_saved_callback`, re-exported by `agent/tools.py`)
+so window refreshes the list AFTER the file lands. No project → tab-only,
+exactly as before. Storage failure never flips a successful open to an error.
+
+**Tab triple.** Page order in the Projects nested Notebook is File Tree (0),
+Feed (1), Canvases (2); `LeftPanel.open_project_view(feed_tab, canvases_tab)`
+(one production caller, zero test callers) appends the Canvases page wrapped
+in a Box; `close_project_view` unparents it before the reverse remove loop.
+`render/canvases_html.py` renders escaped summary cards (slug-derived hue chip,
+`<title>` extracted by the store from the file head, size, `YYYY-MM-DD HH:MM`
+mtime) + delegated-click script; `ui/views/canvases_surface.py` is a trimmed
+FeedSurface clone (handler `"canvases"`, LiveGuard fail-closed, full reload per
+set, no patch machinery — load-failed is log-only and cosmetic).
+`ui/views/canvases_tab.py` owns an epoch counter bumped on open/close: the
+surface stamps it into the document and the tab drops stale-epoch clicks, so
+a card painted from a superseded project cannot open the new project's
+same-slug canvas (race guard, not a security boundary).
+
+**Open path.** Window is the single canvas-construction site:
+`_canvas_open_html(slug, html)` runs `_canvas_ui_body` inline when called on
+the main thread (card clicks; the `idle_add`+wait hop would deadlock there —
+`threading.current_thread() is threading.main_thread()` is the SOLE selector)
+and via the existing idle hop off-thread. The canvases-tab refresh runs in the
+`finally` AFTER `done.set()`, never inside the open try. Card Open replays
+stored HTML through this path; Delete removes the file and card but leaves an
+already-open tab alone. **Non-goals:** no auto-reopen on startup, no canvas
+editing UI, no session stamping — `report_interaction` still refuses on canvas
+(SPEC-71).
+
 ### 3.22 `ui/views/feedbar.py` — RETIRED (deleted in SPEC-07 R4)
 
 **Responsibility (historical):** Horizontal bar between toolbar and main content. Pure

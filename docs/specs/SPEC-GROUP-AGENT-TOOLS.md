@@ -57,7 +57,7 @@
 |---|---|
 | The six tools, their prompts, roster edits, speech settings | A background "dream" agent that rewrites memory while idle |
 | `cancel_peer` that does not set `_cancel_requested` | Changing `AgentRuntime.cancel()` or `/stop` |
-| Canvas tab key `canvas:<slug>` | Saving canvas HTML to disk |
+| Canvas tab key `canvas:<slug>` | Saving canvas HTML to disk — superseded by SPEC-72 (persist-on-success under `.crabcakes/canvases/`) |
 | Speech credential file | Reusing the STT model dropdown or the OpenRouter transcription URL |
 | Index line in the system prompt | Pasting topic bodies, diary bodies, or audio into the prompt |
 | | Replacing `facts.json` or `PROJECT_MEMORY` |

@@ -112,6 +112,16 @@ def set_canvas_callback(cb) -> None:
     _set(cb)
 
 
+def set_canvas_saved_callback(cb) -> None:
+    """Install the post-persist callback (SPEC-72).
+
+    Trigger: the ``canvas`` handler after a successful save_canvas.
+    Signature ``(meta,) -> None``. Window refreshes the Canvases tab.
+    """
+    from agent.group_tools import set_canvas_saved_callback as _set
+    _set(cb)
+
+
 def set_talk_callback(cb) -> None:
     """Install the talk callback.
 

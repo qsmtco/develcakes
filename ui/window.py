@@ -621,6 +621,14 @@ class MainWindow(Gtk.ApplicationWindow):
         # Tell FeedHandler about the FeedTab (FeedHandler needs it to add/remove cards)
         self._feed_handler.set_feed_tab(self._feed_tab)
 
+        # CanvasesTab (SPEC-72): third Projects sub-tab; window owns
+        # open/delete, resolving the path at click time.
+        from ui.views.canvases_tab import CanvasesTab
+        self._canvases_tab = CanvasesTab()
+        self._canvases_tab.set_on_canvas_action(self._on_canvas_action)
+        self._canvases_tab.attach_html_surface()
+        self._left_panel.set_canvases_tab(self._canvases_tab)
+
         # Phase 5 + Phase 6: wire auto-accept warning dialog callback.
         # Phase 6: signature expanded to (category, agent_name, on_confirm,
         # on_cancel) per SPEC-AUTO-ACCEPT-GRANULAR-1 §2.6 BUG #6 fix. The
@@ -694,7 +702,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._project_handler.set_on_project_opened(
             lambda n, p: (
                 self._main_content.create_chat_tab(f"project:{n}", f"Project: {n}"),
-                self._left_panel.open_project_view(self._feed_tab),
+                self._left_panel.open_project_view(self._feed_tab, self._canvases_tab),
                 self._feed_handler.on_project_opened(n, p),
                 self._crabwatch_handler.start_watching(p, n),
                 self._chat_render_handler.set_project_name(n),
@@ -719,6 +727,9 @@ class MainWindow(Gtk.ApplicationWindow):
                 self._input_toolbar_handler.set_project_path(p),
                 self._prompts_handler.load_prompts(),
                 self._left_panel.refresh_prompts(),
+                # SPEC-72: canvases list for the opened project (appended
+                # last — a failure here never skips cleanup above).
+                self._canvases_tab.on_project_opened(n, p),
             )
         )
         self._project_handler.set_on_project_closed(
@@ -745,6 +756,8 @@ class MainWindow(Gtk.ApplicationWindow):
                 # writer on project close (appended last so a failure here can
                 # never skip the pre-existing lifecycle cleanup above).
                 self._feed_handler.shutdown_persist_writer(),
+                # SPEC-72: clear the canvases list (appended last).
+                self._canvases_tab.on_project_closed(name),
             )
         )
         # SPEC-AGENT-DASHBOARD §2.3: COMPOSE the members-changed callback —
@@ -1168,6 +1181,7 @@ class MainWindow(Gtk.ApplicationWindow):
             cancel_all_processes,
             set_agent_context_callback,
             set_canvas_callback,
+            set_canvas_saved_callback,
             set_feed_card_callback,
             set_talk_callback,
             set_timer_callback,
@@ -1390,46 +1404,7 @@ class MainWindow(Gtk.ApplicationWindow):
             )
 
         def _canvas(_session_key, slug, html):
-            done = threading.Event()
-            box: dict = {}
-
-            def _ui():
-                try:
-                    key = f"canvas:{slug}"
-                    self._main_content.create_chat_tab(key, slug)
-                    surface = self._chat_render_handler.surface_for_mount(key)
-                    if surface is None:
-                        box["error"] = "canvas surface did not mount"
-                        return False
-                    surface.clear()
-                    live = getattr(surface, "is_live_enabled", None)
-                    if not callable(live) or not live():
-                        from render.sanitize import sanitize_agent_html
-                        surface.append_message(
-                            "agent", sanitize_agent_html(html), agent_name=slug,
-                        )
-                        box["degraded"] = True
-                    else:
-                        live_id = surface.append_live(html, agent_name=slug,
-                                                      fullbleed=True)
-                        if live_id is None:
-                            box["error"] = "canvas surface is destroyed"
-                        else:
-                            box["live_id"] = live_id
-                except Exception as exc:  # noqa: BLE001 — surface the failure as a tool error
-                    box["error"] = f"{type(exc).__name__}: {exc}"
-                finally:
-                    done.set()
-                return False
-
-            GLib.idle_add(_ui)
-            if not done.wait(2.0):
-                return ToolResult(success=False, error="canvas UI did not open")
-            if box.get("error"):
-                return ToolResult(success=False, error=str(box["error"]))
-            if box.get("degraded"):
-                return ToolResult(success=True, output=f"opened canvas {slug} (scripts off)")
-            return ToolResult(success=True, output=f"opened canvas {slug}")
+            return self._canvas_open_html(slug, html)
 
         def _talk(text):
             from utils.speech import speak
@@ -1437,9 +1412,117 @@ class MainWindow(Gtk.ApplicationWindow):
 
         set_agent_context_callback(_agent_context)
         set_canvas_callback(_canvas)
+        set_canvas_saved_callback(self._on_canvas_saved)
         set_talk_callback(_talk)
         set_feed_card_callback(self._post_feed_card)
         set_timer_callback(self._schedule_timer)
+
+    # ── Canvas open path (SPEC-72) ─────────────────────────────────────
+    # Single canvas-construction site. Tool callers run off the main
+    # thread (idle hop + wait); card clicks run ON the main thread, where
+    # idle_add+wait would deadlock — the threading check is the SOLE
+    # branch selector (audit v2 BUG #1: is_owner() is NOT equivalent).
+    # No session_key is stamped (SPEC-71 refusal preserved).
+
+    def _canvas_open_html(self, slug, html):
+        from agent.tools import ToolResult
+
+        if threading.current_thread() is threading.main_thread():
+            box: dict = {}
+            self._canvas_ui_body(slug, html, box)
+            self._refresh_canvases_tab()
+            if box.get("error"):
+                return ToolResult(success=False, error=str(box["error"]))
+            if box.get("degraded"):
+                return ToolResult(success=True, output=f"opened canvas {slug} (scripts off)")
+            return ToolResult(success=True, output=f"opened canvas {slug}")
+        done = threading.Event()
+        box = {}
+
+        def _ui():
+            try:
+                self._canvas_ui_body(slug, html, box)
+            finally:
+                done.set()
+                # Refresh AFTER done.set(), never inside the open try
+                # (audit BUG #4): a refresh failure logs only.
+                self._refresh_canvases_tab()
+            return False
+
+        GLib.idle_add(_ui)
+        if not done.wait(2.0):
+            return ToolResult(success=False, error="canvas UI did not open")
+        if box.get("error"):
+            return ToolResult(success=False, error=str(box["error"]))
+        if box.get("degraded"):
+            return ToolResult(success=True, output=f"opened canvas {slug} (scripts off)")
+        return ToolResult(success=True, output=f"opened canvas {slug}")
+
+    def _canvas_ui_body(self, slug, html, box):
+        try:
+            key = f"canvas:{slug}"
+            self._main_content.create_chat_tab(key, slug)
+            surface = self._chat_render_handler.surface_for_mount(key)
+            if surface is None:
+                box["error"] = "canvas surface did not mount"
+                return
+            surface.clear()
+            live = getattr(surface, "is_live_enabled", None)
+            if not callable(live) or not live():
+                from render.sanitize import sanitize_agent_html
+                surface.append_message(
+                    "agent", sanitize_agent_html(html), agent_name=slug,
+                )
+                box["degraded"] = True
+            else:
+                live_id = surface.append_live(html, agent_name=slug,
+                                              fullbleed=True)
+                if live_id is None:
+                    box["error"] = "canvas surface is destroyed"
+                else:
+                    box["live_id"] = live_id
+        except Exception as exc:  # noqa: BLE001 — surface as tool error
+            box["error"] = f"{type(exc).__name__}: {exc}"
+
+    def _refresh_canvases_tab(self) -> None:
+        tab = getattr(self, "_canvases_tab", None)
+        if tab is None:
+            return
+        try:
+            tab.refresh()
+        except Exception:  # noqa: BLE001 — refresh never flips success
+            logger.exception("canvases refresh failed")
+
+    def _on_canvas_saved(self, meta) -> None:
+        """Post-save hook (group_tools, tool thread): refresh on main."""
+        GLib.idle_add(lambda: self._refresh_canvases_tab())
+
+    def _on_canvas_action(self, action, slug) -> None:
+        """Card click → resolve current project at click time, dispatch."""
+        path = self._project_handler.get_active_project_path()
+        if not path:
+            return
+        if action == "open":
+            self._on_canvas_open(path, slug)
+        elif action == "delete":
+            self._on_canvas_delete(path, slug)
+        # unknown actions ignored (feed precedent)
+
+    def _on_canvas_open(self, project_path: str, slug: str) -> None:
+        """Card click → replay through the EXISTING _canvas path."""
+        from utils.canvas_store import read_canvas
+        html = read_canvas(project_path, slug)
+        if html is None:
+            self._on_command_text("", f"canvas: could not read {slug}")
+            return
+        self._canvas_open_html(slug, html)
+
+    def _on_canvas_delete(self, project_path: str, slug: str) -> None:
+        from utils.canvas_store import delete_canvas
+        if delete_canvas(project_path, slug):
+            self._canvases_tab.refresh()
+        else:
+            self._on_command_text("", f"canvas: could not delete {slug}")
 
     def _post_feed_card(self, session_key: str, fields: dict) -> "ToolResult":
         """feed_card tool callback — build a FeedCardData and add it to the feed.

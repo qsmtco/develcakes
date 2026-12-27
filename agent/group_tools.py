@@ -15,6 +15,7 @@ _logger = logging.getLogger(__name__)
 
 _agent_context_cb = None
 _canvas_cb = None
+_canvas_saved_cb = None
 _talk_cb = None
 _feed_card_cb = None
 _timer_cb = None
@@ -41,6 +42,18 @@ def set_canvas_callback(cb) -> None:
     """
     global _canvas_cb
     _canvas_cb = cb
+
+
+def set_canvas_saved_callback(cb) -> None:
+    """Install the post-persist callback (SPEC-72).
+
+    Invoked from canvas() after a successful save_canvas, with the
+    saved meta dict. Window uses it to refresh the Canvases tab list
+    AFTER the file lands (the _ui finally-refresh can race the save).
+    Signature: (meta,) -> None. Best-effort: failures never fail the tool.
+    """
+    global _canvas_saved_cb
+    _canvas_saved_cb = cb
 
 
 def set_talk_callback(cb) -> None:
@@ -352,6 +365,22 @@ def canvas(name: str, html: str, **kwargs) -> ToolResult:
         return ToolResult(success=False, error=f"canvas failed: {type(exc).__name__}")
     if not isinstance(result, ToolResult):
         return ToolResult(success=False, error="canvas callback returned nothing")
+    # SPEC-72: persist only on success, after the tab opens; storage
+    # failure never fails the tool.
+    project_path = kwargs.get("project_path") or ""
+    if result.success and project_path:
+        try:
+            from utils.canvas_store import save_canvas
+            meta = save_canvas(project_path, slug, html)
+            if meta is not None:
+                result.output += f" (saved to {meta['path']})"
+                if _canvas_saved_cb is not None:
+                    try:
+                        _canvas_saved_cb(meta)
+                    except Exception:  # noqa: BLE001 — best-effort refresh
+                        _logger.exception("canvas saved callback failed for %s", slug)
+        except Exception:  # noqa: BLE001 — storage is best-effort
+            _logger.exception("canvas persist failed for %s", slug)
     return result
 
 
