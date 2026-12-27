@@ -2816,6 +2816,55 @@ Body assembly (`_prose_ordered_violations` hard-rules-first, then
 `_prose_card_body`) is capped at `_PROSE_CARD_MAX_VIOLATIONS = 12` lines
 and `_PROSE_CARD_MAX_BODY_CHARS = 2000`.
 
+### 3.21zf SPEC-71 live-section interaction reporting (`utils/live_bridge.py`, `ui/views/chat_surface.py`)
+
+**Third bridge method class.** Alongside consequential (`exec_command` etc.,
+pending + approval card) and read-only (`read_file`, synchronous), page JS may
+call `report_interaction` (`REPORT_METHODS`). It resolves synchronously, never
+pending, never an approver. `LiveBridge.set_interaction_reporter(cb)` mirrors
+`set_reader`; `_finish_report` accepts only a dict whose `accepted is True`,
+else errors with the reporter's non-empty str `reason` or `"report refused"`;
+reporter exceptions become error results; no reporter → `"no reporter wired"`.
+
+**Declaration (the security line).** A live payload MAY declare `data-live-report`
+on its section element, parsed with HTMLParser at every `append_live`
+(`convert_charrefs=True`, duplicate Json keys rejected, duplicate attribute →
+invalid, multi-section union with duplicate control name → invalid, fail-whole
+logged once, ≤50 controls). Each control has exactly one kind: `values`
+(enumerated, default one-shot), `text` (`max_chars` type-int 1..500, charset
+printable = `ch.isprintable() or ch == " "` AND category-not-C — NBSP refused,
+U+202E refused), or `actions` (+ optional `point: true`, coords `type is int`
+0..10000). Unknown spec keys → invalid declaration. **Emission contract:**
+agents MUST emit the declaration entity-escaped
+(`html.escape(json.dumps(...), quote=True)`); an unescaped `'` truncates the
+JSON and the whole declaration is refused. No declaration → no reporting.
+
+**Reporter.** `_report_interaction` validates in pinned order: re-serialized
+size ≤2000 → strip → section/control lookup → shape → `/`/`@` refuse on the
+stripped value → deliver. Delivered formats: enum → value; text → text;
+actions → action name; actions+point → `<control>:<action> (<x>,<y>)`. One-shot
+controls (default: `values` only) freeze into the row's `spent_controls` at
+accept time — surviving in-process rebuild/compaction, not restart replay.
+
+**Session binding / sender.** `append_live(..., *, session_key=None,
+fullbleed=False)` — keyword-only, default None refuses reports. All three
+callers thread it (`_append_composed` via the render handler, surface
+`end_stream`, canvas passes `fullbleed=True` with no session). The per-surface
+sender is minted in `ChatRenderHandler._surface_for` capturing `display_key`
+(mechanism b — the surface attr is a resolved `_choice_sender`); delivery goes
+through the surface's ordinary typed-send pipeline
+(`ChatHandler.send_text_for_surface(display_key, text)`) — **no echo bubble;
+delivery is silent** (the section itself is the affordance). Canvas/welcome keys
+refuse. The stamped session validates only — no session→display lookup exists.
+
+**Placement.** `_blocks_html` branches on the row flag `live_placed`, never
+bare `live_id`. Non-fullbleed live rows render inside the agent box (own box
+on incremental injection, grouped on full rebuild); fullbleed (`data-fullbleed="1"`
+attribute or `fullbleed=True` kwarg, kwarg wins) renders top-level verbatim.
+`_flatten_live_section` clears the flag → flattened rows render as static
+grouped rows. A box whose first row is live shows no copy button (copy would
+yield the JSON payload source); prose-first boxes keep it.
+
 ### 3.22 `ui/views/feedbar.py` — RETIRED (deleted in SPEC-07 R4)
 
 **Responsibility (historical):** Horizontal bar between toolbar and main content. Pure

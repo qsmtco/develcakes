@@ -47,7 +47,7 @@ Attach a `Gtk.EventControllerKey` to the input TextView (set via a public `attac
 
 ### 2.3 Image read (v2 — corrected per audit MEDIUM #3/#4)
 
-- Primary: `clipboard.read_texture_async(callback)` → `Gdk.Texture` → `texture.save_to_png_bytes()` → **`GLib.Bytes`** (use `.get_data()` for the raw bytes — verified: the method returns `GLib.Bytes`, not `bytes`; `read_bytes_async` does NOT exist on `Gdk.Clipboard` and is not used).
+- Primary: `clipboard.read_texture_async(None, callback)` → `Gdk.Texture` → `texture.save_to_png_bytes()` → **`GLib.Bytes`** (use `.get_data()` for the raw bytes — verified: the method returns `GLib.Bytes`, not `bytes`; `read_bytes_async` does NOT exist on `Gdk.Clipboard` and is not used). **Signature note (runtime-probed 2026-12-26, GTK 4.14.5/PyGObject): the PyGObject binding takes `(cancellable, callback)` — the callback alone raises `TypeError: argument cancellable: Expected Gio.Cancellable, but got method`. The handler passes `None` cancellable first and falls back to the one-arg form on older binding stacks.
 - `read_texture_finish` may raise or return an error — handle both with a System nudge and no insertion; the async callback must not raise into the GTK loop.
 - All formats are normalized to PNG (single accepted media type on the wire; `read_image_data_uri` accepts `.png`).
 - The 8 MiB guard applies to the ENCODED PNG bytes AFTER `save_to_png_bytes()` — the decode+encode necessarily happens in RAM first (audit: "refuse before writing" was misleading; refuse before any CACHE WRITE, not before decode). A large-JPEG→PNG-growth refusal is expected and nudged.
@@ -117,7 +117,7 @@ Mutation/row: register acceptance rows per the gate's convention if rows are add
 
 ## 3. Risks / open questions (v2 — API risks resolved by audit execution on GTK 4.14.5)
 
-- ~~GDK4 API variance~~ RESOLVED: `read_texture_async` + `save_to_png_bytes()` (returns `GLib.Bytes`, `.get_data()`) verified executed; `read_bytes_async` does not exist. See §2.2/§2.3 for the corrected recipes.
+- ~~GDK4 API variance~~ RESOLVED: `read_texture_async(None, callback)` + `save_to_png_bytes()` (returns `GLib.Bytes`, `.get_data()`) verified executed against the LIVE clipboard on the real Wayland display; `read_bytes_async` does not exist. The original one-arg form raised TypeError on the user's machine (2026-12-26 live failure) — see §2.3 signature note.
 - **JPEG→PNG growth**: a large JPEG re-encoded as PNG may exceed 8 MiB where the source did not. Accepted: refuse at the guard with the nudge; the user can paste a smaller image. (Alternative — sniffing source mime and keeping original bytes — rejected: `read_image_data_uri`'s extension list is the single policy; PNG-only keeps one media type.)
 - **Context-menu paste** not intercepted in v1 (documented; Ctrl+V primary).
 - **@mention fence collapse** (audit MEDIUM #6): documented limitation + paste-time nudge (§2.6). Fixing the mention parser is out of scope.

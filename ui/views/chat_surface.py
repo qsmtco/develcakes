@@ -34,6 +34,7 @@ import html
 import json
 import logging
 import re
+import unicodedata
 from collections import deque
 from datetime import UTC, datetime
 from html.parser import HTMLParser
@@ -52,7 +53,7 @@ from render.html import live_fence
 logger = logging.getLogger(__name__)
 
 from utils.config import get_env
-from utils.live_bridge import READ_ONLY_METHODS, LiveBridge
+from utils.live_bridge import READ_ONLY_METHODS, REPORT_METHODS, LiveBridge
 from utils.live_guard import LiveGuard
 from utils.live_reader import read_local_image
 
@@ -800,14 +801,16 @@ def _blocks_html(rows: list[dict], live: bool = False) -> str:
     n = len(rows)
     while i < n:
         row = rows[i]
-        # SPEC-19 SP2: a live section is emitted VERBATIM as a TOP-LEVEL
-        # child of #transcript (the spec's injection shape) — never wrapped in
-        # the agent-box chrome. `row["html"]` holds either the inert island
-        # markup (still live) or the flattened markup (evicted/flattened).
-        if row.get("live_id") is not None:
-            blocks.append(row["html"])
-            i += 1
-            continue
+        # SPEC-71 §2.5: placement branches on the row flag, never bare
+        # live_id. Flagless legacy rows (pre-SPEC-71 tests/fixtures) keep
+        # the SP2 verbatim top-level behaviour; flattened rows carry
+        # live_placed=False → static grouped rows below. Fullbleed →
+        # verbatim top-level; non-fullbleed live joins the same-agent run.
+        if row.get("live_id") is not None and row.get("live_placed") is not False:
+            if row.get("fullbleed") or row.get("live_placed") is not True:
+                blocks.append(row["html"])
+                i += 1
+                continue
         agent = row.get("agent") or ""
         if not agent:
             blocks.append(
@@ -822,7 +825,11 @@ def _blocks_html(rows: list[dict], live: bool = False) -> str:
         role = row.get("role") or "system"
         j = i
         while (j < n and (rows[j].get("agent") or "") == agent
-               and (rows[j].get("role") or "system") == role):
+               and (rows[j].get("role") or "system") == role
+               and not (rows[j].get("live_id") is not None
+                        and rows[j].get("live_placed") is not False
+                        and (rows[j].get("fullbleed")
+                             or rows[j].get("live_placed") is not True))):
             j += 1
         body = "".join(
             f'<div class="message-row role-{rows[k].get("role") or "system"}">'
@@ -858,7 +865,12 @@ def _blocks_html(rows: list[dict], live: bool = False) -> str:
         stamp = _fmt_stamp(rows[i].get("ts"))
         if stamp:
             stamp_html = f'<span class="agent-stamp">{stamp}</span>'
-        copy_html = _chat_copy_button_html() if (live and role != "user") else ""
+        # SPEC-71 §2.6: a box whose first row is live shows no copy button
+        # (copy would yield the JSON payload source); prose-first boxes
+        # keep it and copy prose only.
+        _first_is_live = rows[i].get("live_placed") is True
+        copy_html = _chat_copy_button_html() if (
+            live and role != "user" and not _first_is_live) else ""
         blocks.append(
             f'<div class="agent-box {box_class}">'
             f'<div class="agent-chrome">'
@@ -901,6 +913,146 @@ def _cap_row_html(fragment: str) -> str:
     return fragment
 
 
+# ── SPEC-71 §2.2: declared interaction capabilities ────────────────────
+_LIVE_REPORT_MAX_CONTROLS = 50
+_LIVE_REPORT_MAX_VALUES = 50
+_LIVE_REPORT_MAX_VALUE_CHARS = 200
+_LIVE_EVENT_MAX_SERIALIZED = 2000
+
+
+def _live_text_ok(text: str) -> bool:
+    """Charset predicate (pinned): printable-or-space AND category-not-C."""
+    return all(
+        (ch.isprintable() or ch == " ")
+        and not unicodedata.category(ch).startswith("C")
+        for ch in text
+    )
+
+
+def _dup_rejecting_object(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"duplicate JSON key: {k!r}")
+        out[k] = v
+    return out
+
+
+class _LiveDeclarationParser(HTMLParser):
+    """Collect data-live-report declarations + data-fullbleed per element.
+
+    Duplicate data-live-report attr on one element -> invalid (recorded).
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.declarations: list[str] = []
+        self.fullbleed = False
+        self.invalid = False
+
+    def handle_starttag(self, tag, attrs) -> None:
+        names = [k.lower() for k, _v in attrs]
+        if "data-fullbleed" in names:
+            for k, v in attrs:
+                if k.lower() == "data-fullbleed" and v == "1":
+                    self.fullbleed = True
+        vals = [v for k, v in attrs if k.lower() == "data-live-report"]
+        if len(vals) > 1:
+            self.invalid = True
+        elif len(vals) == 1:
+            self.declarations.append(vals[0] if vals[0] is not None else "")
+
+    handle_startendtag = handle_starttag
+
+
+def _validate_control_spec(name: str, spec: dict) -> dict:
+    # SPEC-71 MEDIUM#4: empty name / empty values|actions lists are
+    # degenerate (dead controls) — fail-whole via the caller's log path.
+    if not isinstance(name, str) or not name:
+        raise ValueError("control name must be non-empty")
+    kinds = [k for k in ("values", "text", "actions") if k in spec]
+    if len(kinds) != 1:
+        raise ValueError(f"control {name!r}: exactly one kind required")
+    kind = kinds[0]
+    allowed = {"values", "one_shot"} if kind == "values" else \
+        {"text", "one_shot"} if kind == "text" else \
+        {"actions", "point", "one_shot"}
+    if set(spec) - allowed:
+        raise ValueError(f"control {name!r}: unknown keys {set(spec) - allowed}")
+    if "one_shot" in spec and type(spec["one_shot"]) is not bool:
+        raise ValueError(f"control {name!r}: one_shot must be bool")
+    if kind == "values":
+        vals = spec["values"]
+        if not isinstance(vals, list) or len(vals) < 1 or len(vals) > _LIVE_REPORT_MAX_VALUES:
+            raise ValueError(f"control {name!r}: values must be list 1..50")
+        for v in vals:
+            if not isinstance(v, str) or len(v) > _LIVE_REPORT_MAX_VALUE_CHARS:
+                raise ValueError(f"control {name!r}: bad enum value")
+        return {"kind": "values", "values": list(vals),
+                "one_shot": spec.get("one_shot", True)}
+    if kind == "text":
+        t = spec["text"]
+        if not isinstance(t, dict) or set(t) != {"max_chars", "charset"}:
+            raise ValueError(f"control {name!r}: text spec shape")
+        mc = t["max_chars"]
+        if type(mc) is not int or not (0 < mc <= 500):
+            raise ValueError(f"control {name!r}: max_chars pin")
+        if t["charset"] != "printable":
+            raise ValueError(f"control {name!r}: charset pin")
+        return {"kind": "text", "max_chars": mc,
+                "one_shot": spec.get("one_shot", False)}
+    acts = spec["actions"]
+    if not isinstance(acts, list) or len(acts) < 1 or len(acts) > _LIVE_REPORT_MAX_VALUES:
+        raise ValueError(f"control {name!r}: actions must be list 1..50")
+    for a in acts:
+        if not isinstance(a, str) or len(a) > _LIVE_REPORT_MAX_VALUE_CHARS:
+            raise ValueError(f"control {name!r}: bad action")
+    if "point" in spec and type(spec["point"]) is not bool:
+        raise ValueError(f"control {name!r}: point must be bool")
+    return {"kind": "actions", "actions": list(acts),
+            "point": bool(spec.get("point", False)),
+            "one_shot": spec.get("one_shot", False)}
+
+
+def _parse_live_declaration(payload_html: str) -> tuple[dict, bool]:
+    """Union with duplicate-name detection (pre-overwrite)."""
+    parser = _LiveDeclarationParser()
+    try:
+        parser.feed(payload_html)
+        parser.close()
+    except Exception:
+        logger.warning("live declaration: parse failed — no controls declared",
+                       exc_info=True)
+        return {}, False
+    fullbleed = parser.fullbleed
+    if parser.invalid:
+        logger.warning("live declaration: duplicate data-live-report attr "
+                       "— no controls declared")
+        return {}, fullbleed
+    if not parser.declarations:
+        return {}, fullbleed
+    controls: dict = {}
+    try:
+        for raw in parser.declarations:
+            doc = json.loads(raw, object_pairs_hook=_dup_rejecting_object)
+            if not isinstance(doc, dict) or set(doc) != {"controls"}:
+                raise ValueError("declaration must be exactly {controls: {...}}")
+            specs = doc["controls"]
+            if not isinstance(specs, dict) or len(specs) > _LIVE_REPORT_MAX_CONTROLS:
+                raise ValueError("controls cap/type")
+            for name, spec in specs.items():
+                if name in controls:
+                    raise ValueError(f"duplicate control {name!r}")
+                controls[name] = _validate_control_spec(name, spec)
+                if len(controls) > _LIVE_REPORT_MAX_CONTROLS:
+                    raise ValueError("union controls cap")
+    except Exception:
+        logger.warning("live declaration invalid — no controls declared",
+                       exc_info=True)
+        return {}, fullbleed
+    return controls, fullbleed
+
+
 class ChatSurface(Gtk.Box):
     """WebKit-hosted chat transcript. One per chat tab, lazy webview.
 
@@ -910,7 +1062,7 @@ class ChatSurface(Gtk.Box):
     """
 
     def __init__(self, window_max: int = 500,
-                 live_bridge_approver=None) -> None:
+                 live_bridge_approver=None, choice_sender=None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self._window_max = window_max
         self._rows: deque = deque(maxlen=window_max)
@@ -934,6 +1086,11 @@ class ChatSurface(Gtk.Box):
         # and reads; the bridge only routes.
         self._live_bridge = LiveBridge(approver=live_bridge_approver)
         self._live_bridge.set_reader(read_local_image)
+        # SPEC-71 §2.3 mechanism (b): resolved sender closure (captures
+        # display_key at the factory) — NOT a factory. None → reports
+        # refuse (canvas/None session also refuse in the reporter).
+        self._choice_sender = choice_sender
+        self._live_bridge.set_interaction_reporter(self._report_interaction)
         # id → (was the call still pending?) used to route disk-backed results
         # to the page. The poll drains __dcBridgeQueue.
         self._bridge_poll_source = None
@@ -1375,7 +1532,7 @@ class ChatSurface(Gtk.Box):
                 # until resolve_bridge_call. Read-only (SPEC-20a): the result
                 # is already final and rides the SAME develcakes:result seam.
                 result = self._live_bridge.dispatch(method, params)
-                if method in READ_ONLY_METHODS:
+                if method in READ_ONLY_METHODS or method in REPORT_METHODS:
                     self._dispatch_bridge_result(result)
                 ids.append(call_id)
             if ids:
@@ -1416,6 +1573,117 @@ class ChatSurface(Gtk.Box):
             self._dispatch_bridge_result(result)
 
         self._live_bridge.resolve(call_id, ok, data, on_result=_on_result)
+
+    def _report_interaction(self, params) -> dict:
+        """SPEC-71 §2.2 reporter. Pinned order:
+        0 size (re-serialized) → 1 strip → 2 section/control lookup
+        (incl. spent) → 3 shape → 4 `/`/`@` refuse on stripped → deliver.
+        Returns {"accepted": True} or {"accepted": False, "reason": str}.
+        """
+        def refuse(reason: str) -> dict:
+            return {"accepted": False, "reason": reason}
+
+        if not isinstance(params, dict):
+            return refuse("report refused: params not an object")
+        try:
+            serialized = json.dumps(params) if params else "{}"
+        except (TypeError, ValueError):
+            return refuse("report refused: unserializable params")
+        if len(serialized) > _LIVE_EVENT_MAX_SERIALIZED:
+            return refuse("report refused: event too large")
+        section = params.get("section")
+        control = params.get("control")
+        if not isinstance(section, str) or not isinstance(control, str) or not control:
+            return refuse("report refused: missing section/control")
+        entry = self._live_sections.get(section) if hasattr(self, "_live_sections") \
+            else None
+        # Section may be keyed by int live_id or str; try both. (Registry
+        # keys are int; page sends str(section) convention — accept int str.)
+        if entry is None:
+            try:
+                entry = self._live_sections.get(int(section))
+            except (TypeError, ValueError):
+                entry = None
+        if entry is None:
+            return refuse("report refused: unknown section")
+        controls = entry.get("controls") or {}
+        spec = controls.get(control)
+        if spec is None:
+            return refuse("report refused: undeclared control")
+        row = entry.get("row") or {}
+        kind = spec.get("kind")
+        # Strip value/text fields first; all checks + delivery use stripped.
+        raw_value = params.get("value")
+        stripped = raw_value.strip() if isinstance(raw_value, str) else raw_value
+        action = params.get("action")
+        delivered = None
+        if kind == "values":
+            if not isinstance(stripped, str) or stripped not in spec.get("values", []):
+                return refuse("report refused: value not declared")
+            delivered = stripped
+        elif kind == "text":
+            if not isinstance(stripped, str):
+                return refuse("report refused: text value required")
+            if len(stripped) > spec.get("max_chars", 0):
+                return refuse("report refused: text too long")
+            if not _live_text_ok(stripped):
+                return refuse("report refused: text charset")
+            delivered = stripped
+        elif kind == "actions":
+            if not isinstance(action, str):
+                return refuse("report refused: action required")
+            act = action.strip()
+            if act not in spec.get("actions", []):
+                return refuse("report refused: action not declared")
+            if spec.get("point"):
+                pt = params.get("point")
+                if not isinstance(pt, dict):
+                    return refuse("report refused: point required")
+                x, y = pt.get("x"), pt.get("y")
+                bad = type(x) is not int or type(y) is not int or \
+                    not (0 <= x <= 10000) or not (0 <= y <= 10000)
+                if bad:
+                    return refuse("report refused: bad point")
+                delivered = f"{control}:{act} ({x},{y})"
+            else:
+                delivered = act
+        else:
+            return refuse("report refused: unknown control kind")
+        # Rule 4: refuse command/mention-shaped deliveries (stripped).
+        if isinstance(delivered, str) and delivered[:1] in ("/", "@"):
+            return refuse("report refused: command-shaped value")
+        # Empty delivery refuses (no message sent for blank text).
+        if not delivered:
+            return refuse("report refused: empty value")
+        # SPEC-71 LOW#6: spent check AFTER shape/strip, per §2.2 pinned
+        # order (0 size → 1 strip → 2 section/control → 3 shape → 4 slash;
+        # spent gates delivery, after the shape verdict).
+        spent = row.get("spent_controls") or []
+        if control in spent:
+            return refuse("report refused: control already spent")
+        session_key = entry.get("session_key")
+        # SPEC-71 LOW#7: non-str / empty session refuses.
+        if not isinstance(session_key, str) or not session_key or \
+                session_key.startswith(("canvas:", "welcome:")):
+            return refuse("report refused: no session bound")
+        sender = getattr(self, "_choice_sender", None)
+        if not callable(sender):
+            return refuse("report refused: no sender wired")
+        try:
+            sender(delivered)
+        except Exception:
+            logger.debug("live report: sender raised", exc_info=True)
+            return refuse("report refused: delivery failed")
+        # SPEC-71 MEDIUM#3: freeze spent only AFTER successful delivery —
+        # a raising sender must not burn a one-shot control.
+        if spec.get("one_shot"):
+            spent_list = row.get("spent_controls")
+            if not isinstance(spent_list, list):
+                spent_list = []
+                row["spent_controls"] = spent_list
+            if control not in spent_list:
+                spent_list.append(control)
+        return {"accepted": True}
 
     def _dispatch_bridge_result(self, result: dict) -> None:
         """Eval the resolution into the page (CustomEvent + Promise resolve)."""
@@ -1699,7 +1967,8 @@ class ChatSurface(Gtk.Box):
         return bool(self._live_js)
 
     def append_live(self, payload_html: str, agent_name: str | None = None,
-                    agent_color: str | None = None) -> int | None:
+                    agent_color: str | None = None, *, session_key=None,
+                    fullbleed=False) -> int | None:
         """SPEC-19 SP2 §2.2 T3: append an agent ```live payload as a LIVE
         SECTION of #transcript.
 
@@ -1719,15 +1988,23 @@ class ChatSurface(Gtk.Box):
         live_id = self._next_live_id
         self._next_live_id += 1
         payload_html = _cap_row_html(payload_html)
+        controls, payload_fullbleed = _parse_live_declaration(payload_html)
+        # SPEC-71 §2.5: kwarg wins; either source may set fullbleed.
+        eff_fullbleed = bool(fullbleed) or payload_fullbleed
         row = {
             "role": "agent",
             "html": _live_section_island_html(live_id, payload_html),
             "agent": agent_name or "",
             "color": _sanitize_color(agent_color),
             "live_id": live_id,
+            "fullbleed": eff_fullbleed,
+            "live_placed": True,
+            "spent_controls": [],
         }
         self._append_row(row)
-        self._live_sections[live_id] = {"row": row, "payload": payload_html}
+        self._live_sections[live_id] = {
+            "row": row, "payload": payload_html, "controls": controls,
+            "session_key": session_key, "fullbleed": eff_fullbleed}
         # Cap overflow: flatten oldest-first until within the cap.
         while len(self._live_sections) > _LIVE_SECTION_CAP:
             oldest = next(iter(self._live_sections))
@@ -1764,6 +2041,9 @@ class ChatSurface(Gtk.Box):
             return
         payload = entry["payload"]
         entry["row"]["html"] = _live_flattened_section_html(live_id, payload)
+        # SPEC-71 §2.5: clearing the row flag makes _blocks_html render
+        # this as a STATIC grouped row (live_id retained, now inert).
+        entry["row"]["live_placed"] = False
         if dom and self._webview is not None and not self._destroyed:
             self._document_eval_main(
                 _live_flatten_js([live_id]), lambda _t: None
@@ -1837,7 +2117,8 @@ class ChatSurface(Gtk.Box):
         joined = "".join(chunks)
         payload = live_fence(joined) if self._live_js else None
         if payload is not None:
-            self.append_live(payload, agent_name=agent_name)
+            self.append_live(payload, agent_name=agent_name,
+                             session_key=session_key)
             return
         # SPEC-56 §3a: end_stream stamps the flush time on the final row.
         self._append_row({
@@ -1986,7 +2267,8 @@ class ChatSurface(Gtk.Box):
         self._load_retry_pending = False
 
 
-def create_chat_surface(window_max: int = 500, live_bridge_approver=None):
+def create_chat_surface(window_max: int = 500, live_bridge_approver=None,
+                        choice_sender=None):
     """Call-site factory: resolves the surface class at CALL time (tests
     monkeypatch the module's WebKit binding). This is the PRODUCTION entry:
     chat_render_handler._finalize mounts a surface through here. It is also
@@ -2002,4 +2284,5 @@ def create_chat_surface(window_max: int = 500, live_bridge_approver=None):
     """
     if WebKit is None:
         raise RuntimeError("chat requires WebKit")
-    return ChatSurface(window_max, live_bridge_approver=live_bridge_approver)
+    return ChatSurface(window_max, live_bridge_approver=live_bridge_approver,
+                       choice_sender=choice_sender)

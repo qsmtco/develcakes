@@ -39,6 +39,11 @@ CONSEQUENTIAL_METHODS: frozenset[str] = frozenset({
 # validated local image read. Not an approval, not an exec.
 READ_ONLY_METHODS: frozenset[str] = frozenset({"read_file"})
 
+# Report class (SPEC-71): generic live-section interaction reporting.
+# Synchronous like read-only; NEVER pending, NEVER an approver. The
+# reporter validates everything; the bridge only routes.
+REPORT_METHODS: frozenset[str] = frozenset({"report_interaction"})
+
 # Bounded pending registry (FIFO) — no unbounded state from page-driven calls.
 DEFAULT_PENDING_CAP = 50
 
@@ -65,6 +70,7 @@ class LiveBridge:
     ) -> None:
         self._approver = approver
         self._reader: Callable[[dict], dict] | None = None
+        self._interaction_reporter: Callable[[dict], dict] | None = None
         self._cap = max(1, int(cap))
         self._on_drop = on_drop
         # OrderedDict as a bounded FIFO registry: call_id -> {"method","params"}.
@@ -79,13 +85,22 @@ class LiveBridge:
         """
         self._reader = cb
 
+    def set_interaction_reporter(self, cb: Callable[[dict], dict] | None) -> None:
+        """Inject the SPEC-71 interaction reporter. Mirrors set_reader.
+
+        cb(params) -> dict with ``accepted`` (must be exactly True to
+        accept) and an optional non-empty str ``reason`` on refusal.
+        None clears the reporter (calls then error cleanly).
+        """
+        self._interaction_reporter = cb
+
     # ── public API ───────────────────────────────────────────────────────
 
     def dispatch(self, method: str, params: dict | None = None) -> dict:
         """Route one page call. The ONLY entry point.
 
-        - read-only → call the reader once; return ok/error now. Approver
-          is NOT called and the call is NOT pending.
+        - read-only / report → call the injected callback once; return
+          ok/error now. Approver is NOT called and the call is NOT pending.
         - unknown method → error result (approver NOT called).
         - consequential → ALWAYS pending + approver(method, params, call_id).
           The bridge NEVER executes anything on this path.
@@ -94,6 +109,8 @@ class LiveBridge:
         call_id = self._next_id()
         if method in READ_ONLY_METHODS:
             return self._finish_read_only(call_id, params)
+        if method in REPORT_METHODS:
+            return self._finish_report(call_id, params)
         if method not in CONSEQUENTIAL_METHODS:
             return {
                 "status": "error",
@@ -173,6 +190,40 @@ class LiveBridge:
                 "data": {"mime": data["mime"], "base64": data["base64"]},
             }
         reason = "reader failed"
+        if isinstance(data, dict):
+            got = data.get("reason")
+            if isinstance(got, str) and got:
+                reason = got
+        return {"status": "error", "id": call_id, "data": {"reason": reason}}
+
+    def _finish_report(self, call_id: str, params: dict) -> dict:
+        """One reporter call (SPEC-71 §2.1). Exceptions become an error
+        result; never raised. Defensive shape: only a dict whose
+        ``accepted is True`` accepts; anything else errors with the
+        reporter's non-empty str reason else "report refused".
+        """
+        if self._interaction_reporter is None:
+            _logger.debug(
+                "live_bridge: no reporter wired — call %s errors (G6)",
+                call_id,
+            )
+            return {
+                "status": "error",
+                "id": call_id,
+                "data": {"reason": "no reporter wired"},
+            }
+        try:
+            data = self._interaction_reporter(params)
+        except Exception:
+            _logger.exception("live_bridge: reporter raised for %s", call_id)
+            return {
+                "status": "error",
+                "id": call_id,
+                "data": {"reason": "report failed"},
+            }
+        if isinstance(data, dict) and data.get("accepted") is True:
+            return {"status": "ok", "id": call_id, "data": {}}
+        reason = "report refused"
         if isinstance(data, dict):
             got = data.get("reason")
             if isinstance(got, str) and got:

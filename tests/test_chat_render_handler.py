@@ -56,7 +56,8 @@ class SpySurface(Gtk.Box):
              "color": agent_color}
         )
 
-    def append_live(self, payload_html, agent_name=None, agent_color=None):
+    def append_live(self, payload_html, agent_name=None, agent_color=None,
+                    *, session_key=None, fullbleed=False):
         self._rows.append(
             {"role": "agent", "html": payload_html, "agent": agent_name or "",
              "color": agent_color, "live": True}
@@ -236,7 +237,8 @@ class TestSurfaceAppendContract:
         def is_live_enabled():
             return True
 
-        def append_live(payload_html, agent_name=None, agent_color=None):
+        def append_live(payload_html, agent_name=None, agent_color=None,
+                        *, session_key=None, fullbleed=False):
             spy.live_calls.append(payload_html)
 
         spy.is_live_enabled = is_live_enabled

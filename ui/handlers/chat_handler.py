@@ -113,6 +113,75 @@ class ChatHandler:
         """
         self._on_cancel_session = cb
 
+    def send_text_for_surface(self, display_key: str, text: str) -> None:
+        """SPEC-71 §2.3: typed-send pipeline for a surface's display key.
+
+        Mirrors on_send's routing (command check → @mention → normal
+        project/agent routing) without the input buffer or current-tab
+        lookup. Canvas/welcome display keys refuse (mirrors :231).
+        """
+        session_key = display_key
+        # SPEC-71 LOW#7: non-str / empty keys refuse (a non-str stamp
+        # reaching here would crash .startswith below).
+        if not isinstance(session_key, str) or not session_key:
+            return
+        if session_key.startswith(("canvas:", "welcome:")):
+            return
+        text = (text or "").strip()
+        if not text:
+            return
+        if self._command_handler is not None:
+            result = self._command_handler.process_input(session_key, text)
+            if getattr(result, "handled", False):
+                if getattr(result, "cancel_session_key", None):
+                    cb = getattr(self, "_on_cancel_session", None)
+                    if cb is not None:
+                        cb(result.cancel_session_key)
+                    return
+                if getattr(result, "forward_to", None) and getattr(
+                        result, "forward_text", None):
+                    self._send_local(result.forward_to, result.forward_text,
+                                     reply_target=result.forward_to)
+                    return
+                if getattr(result, "broadcast_targets", None) and getattr(
+                        result, "forward_text", None):
+                    for target in result.broadcast_targets:
+                        self._send_local(target, result.forward_text)
+                    return
+                return
+        if session_key.startswith("project:") and self._command_handler is not None:
+            from models.command import MentionResolution
+            resolution = self._command_handler.resolve_inline_mention(
+                text, session_key)
+            if resolution.error:
+                return
+            elif resolution.target_session_key:
+                self._send_local(resolution.target_session_key,
+                                 resolution.clean_text)
+                return
+            elif resolution.is_broadcast:
+                for target in resolution.broadcast_targets:
+                    self._send_local(target, resolution.clean_text)
+                return
+        if session_key.startswith("project:"):
+            # SPEC-71 HIGH#1: the SAME resolver+deliver machinery as
+            # on_send (solo narrow, resolve_room_addressee worker,
+            # SPEC-53 fallback, record_room_line PMs, mark_room_turn,
+            # reply_target=f"project:{name}"). No echo bubble — delivery
+            # is silent (spec §2.3 owns this).
+            self._deliver_room_text(display_key.split(":", 1)[1], text)
+            return
+        # SPEC-71 MEDIUM#5: mirror on_send's special-agent reply-target
+        # rule (:418-422) — private-tab send stays private; no tab → None
+        # (R7). Tolerates _mc=None (partially-wired handlers).
+        reply_target = None
+        arh = self._agent_runtime_handler
+        if arh is not None and session_key in arh.get_special_agents():
+            mc = getattr(self, "_mc", None)
+            if mc is not None and mc.get_chat_box_for_session(session_key) is not None:
+                reply_target = session_key
+        self._send_local(session_key, text, reply_target=reply_target)
+
     def _send_local(self, session_key: str, text: str,
                     reply_target: str | None = None) -> None:
         """Single local send entry point - ALL send sites route through here.
@@ -461,139 +530,154 @@ class ChatHandler:
                     )
             if session_key.startswith("project:"):
                 project_name = session_key.split(":", 1)[1]
-                # Check for solo DM target (set by right-click → "Member name" menu)
-                if self._project_handler is not None:
-                    solo_target = self._project_handler.get_solo_target(project_name)
-                else:
-                    solo_target = None
-
-                if solo_target:
-                    # Solo DM — send only to the selected member
-                    # Special agents route through AgentRuntimeHandler, not gateway
-                    # Local path only (SPEC-05 R1); receiver no-ops for
-                    # unregistered/remote keys.
-                    # SPEC-12 BUG#11: the solo DM narrows the SEND fan-out only —
-                    # the reply still renders in the project's ONE group surface.
-                    self._send_local(
-                        solo_target, text, reply_target=f"project:{project_name}")
-                else:
-                    # Group broadcast — fan out to all members, routed by
-                    # resolve_room_addressee (SPEC-39 §2.4).
-                    if self._project_handler:
-                        members = self._project_handler.get_project_members(project_name)
-                    elif self._projects:
-                        members = list(self._projects.load_members(project_name))
-                    else:
-                        members = []
-                    # Roster: display names via the runtime handler. A member
-                    # with an empty name stays in `members` but is dropped from
-                    # the roster only (SPEC-39 §2.4 step 2).
-                    roster = []
-                    _get_name = (
-                        getattr(self._agent_runtime_handler, "get_agent_name_for_session", None)
-                        if self._agent_runtime_handler is not None else None
-                    )
-                    if _get_name is not None:
-                        roster = [
-                            (member, name)
-                            for member in members
-                            if (name := _get_name(member))
-                        ]
-
-                    def _deliver(choice):
-                        arh = self._agent_runtime_handler
-                        # SPEC-53 Phase 2: the resolver returns a list. ['all']
-                        # is a genuine whole-room pick; [] or an all-invalid
-                        # selection triggers fallback routing per the
-                        # jev_room_fallback setting (supervisor | all | drop).
-                        # Legacy string choices remain accepted for back-compat.
-                        if isinstance(choice, list):
-                            if choice == ["all"]:
-                                targets = list(members)
-                            else:
-                                # Keep member order; drop anything not in the
-                                # roster so the result is a deduplicated list.
-                                targets = [m for m in members if m in choice]
-                        elif isinstance(choice, str):
-                            if choice == "all":
-                                targets = list(members)
-                            elif choice in members:
-                                targets = [choice]
-                            else:
-                                targets = []
-                        else:
-                            targets = []
-
-                        note_line = None
-                        if not targets:
-                            # JEV failed / empty / hallucinated selection →
-                            # fallback routing (SPEC-53 §2).
-                            targets, note_suffix = self._resolve_room_fallback(
-                                members, roster)
-                            note_line = f"[room] JEV offline — {note_suffix}"
-
-                        if len(targets) == len(members):
-                            # Whole room (or intentionally every member): raw
-                            # text to all; no [room] PM lines.
-                            for member in members:
-                                self._send_local(
-                                    member, text, reply_target=f"project:{project_name}")
-                                if arh is not None and hasattr(arh, "mark_room_turn"):
-                                    arh.mark_room_turn(member)
-                        else:
-                            # Addressee(s): the raw text is their user message;
-                            # every other member gets the human line as a room PM.
-                            for target in targets:
-                                self._send_local(
-                                    target, text, reply_target=f"project:{project_name}")
-                                if arh is not None and hasattr(arh, "mark_room_turn"):
-                                    arh.mark_room_turn(target)
-                            if arh is not None and hasattr(arh, "record_room_line"):
-                                for member in members:
-                                    if member not in targets:
-                                        arh.record_room_line(
-                                            member, f"[room] PM: {text}")
-                        # SPEC-53 §2 visibility: when a fallback fired, emit the
-                        # [room] note per woken target — or to every member for
-                        # "drop" so the human sees the message was not routed.
-                        if note_line is not None and arh is not None \
-                                and hasattr(arh, "record_room_line"):
-                            if targets:
-                                for target in targets:
-                                    arh.record_room_line(target, note_line)
-                            else:
-                                for member in members:
-                                    arh.record_room_line(member, note_line)
-
-                    def _resolve_and_deliver():
-                        # Import inside the worker so a module import never loads
-                        # the JEV provider config (SPEC-39 §2.4).
-                        from agent.llm.jev_client import resolve_room_addressee
-                        try:
-                            choice = resolve_room_addressee(text, roster)
-                        except Exception as exc:
-                            _logger.exception(
-                                "[chat] resolve_room_addressee failed for %r "
-                                "(fallback routing will apply): %r",
-                                project_name, exc,
-                            )
-                            choice = []
-                        if self._GLib is not None:
-                            self._GLib.idle_add(
-                                lambda choice=choice: (_deliver(choice), False)[1])
-                        else:
-                            _deliver(choice)
-
-                    if self._GLib is not None:
-                        threading.Thread(target=_resolve_and_deliver, daemon=True).start()
-                    else:
-                        _resolve_and_deliver()
+                # SPEC-71 HIGH#1: shared resolver/deliver machinery — the
+                # solo narrow, room-addressee resolution, fallback, PM
+                # lines and mark_room_turn all live in _deliver_room_text
+                # so on_send and send_text_for_surface cannot diverge.
+                self._deliver_room_text(project_name, text)
             else:
                 # Local path only (SPEC-05 R1); receiver no-ops for
                 # unregistered/remote keys.
                 self._send_local(session_key, text)
         self._dispatch(_show_and_send)
         buf.set_text("")
+
+    def _deliver_room_text(self, project_name: str, text: str) -> None:
+        """SPEC-71 HIGH#1: the ONE project delivery path, shared by
+        on_send's normal-send branch and send_text_for_surface.
+
+        Solo DM narrow → resolve_room_addressee worker → SPEC-53
+        fallback → record_room_line PMs to non-targets → mark_room_turn.
+        No echo bubble here (callers own display; the surface path is
+        silent by spec §2.3).
+        """
+        # Check for solo DM target (set by right-click → "Member name" menu)
+        if self._project_handler is not None:
+            solo_target = self._project_handler.get_solo_target(project_name)
+        else:
+            solo_target = None
+
+        if solo_target:
+            # Solo DM — send only to the selected member
+            # Special agents route through AgentRuntimeHandler, not gateway
+            # Local path only (SPEC-05 R1); receiver no-ops for
+            # unregistered/remote keys.
+            # SPEC-12 BUG#11: the solo DM narrows the SEND fan-out only —
+            # the reply still renders in the project's ONE group surface.
+            self._send_local(
+                solo_target, text, reply_target=f"project:{project_name}")
+        else:
+            # Group broadcast — fan out to all members, routed by
+            # resolve_room_addressee (SPEC-39 §2.4).
+            if self._project_handler:
+                members = self._project_handler.get_project_members(project_name)
+            elif self._projects:
+                members = list(self._projects.load_members(project_name))
+            else:
+                members = []
+            # Roster: display names via the runtime handler. A member
+            # with an empty name stays in `members` but is dropped from
+            # the roster only (SPEC-39 §2.4 step 2).
+            roster = []
+            _get_name = (
+                getattr(self._agent_runtime_handler, "get_agent_name_for_session", None)
+                if self._agent_runtime_handler is not None else None
+            )
+            if _get_name is not None:
+                roster = [
+                    (member, name)
+                    for member in members
+                    if (name := _get_name(member))
+                ]
+
+            def _deliver(choice):
+                arh = self._agent_runtime_handler
+                # SPEC-53 Phase 2: the resolver returns a list. ['all']
+                # is a genuine whole-room pick; [] or an all-invalid
+                # selection triggers fallback routing per the
+                # jev_room_fallback setting (supervisor | all | drop).
+                # Legacy string choices remain accepted for back-compat.
+                if isinstance(choice, list):
+                    if choice == ["all"]:
+                        targets = list(members)
+                    else:
+                        # Keep member order; drop anything not in the
+                        # roster so the result is a deduplicated list.
+                        targets = [m for m in members if m in choice]
+                elif isinstance(choice, str):
+                    if choice == "all":
+                        targets = list(members)
+                    elif choice in members:
+                        targets = [choice]
+                    else:
+                        targets = []
+                else:
+                    targets = []
+
+                note_line = None
+                if not targets:
+                    # JEV failed / empty / hallucinated selection →
+                    # fallback routing (SPEC-53 §2).
+                    targets, note_suffix = self._resolve_room_fallback(
+                        members, roster)
+                    note_line = f"[room] JEV offline — {note_suffix}"
+
+                if len(targets) == len(members):
+                    # Whole room (or intentionally every member): raw
+                    # text to all; no [room] PM lines.
+                    for member in members:
+                        self._send_local(
+                            member, text, reply_target=f"project:{project_name}")
+                        if arh is not None and hasattr(arh, "mark_room_turn"):
+                            arh.mark_room_turn(member)
+                else:
+                    # Addressee(s): the raw text is their user message;
+                    # every other member gets the human line as a room PM.
+                    for target in targets:
+                        self._send_local(
+                            target, text, reply_target=f"project:{project_name}")
+                        if arh is not None and hasattr(arh, "mark_room_turn"):
+                            arh.mark_room_turn(target)
+                    if arh is not None and hasattr(arh, "record_room_line"):
+                        for member in members:
+                            if member not in targets:
+                                arh.record_room_line(
+                                    member, f"[room] PM: {text}")
+                # SPEC-53 §2 visibility: when a fallback fired, emit the
+                # [room] note per woken target — or to every member for
+                # "drop" so the human sees the message was not routed.
+                if note_line is not None and arh is not None \
+                        and hasattr(arh, "record_room_line"):
+                    if targets:
+                        for target in targets:
+                            arh.record_room_line(target, note_line)
+                    else:
+                        for member in members:
+                            arh.record_room_line(member, note_line)
+
+            def _resolve_and_deliver():
+                # Import inside the worker so a module import never loads
+                # the JEV provider config (SPEC-39 §2.4).
+                from agent.llm.jev_client import resolve_room_addressee
+                try:
+                    choice = resolve_room_addressee(text, roster)
+                except Exception as exc:
+                    _logger.exception(
+                        "[chat] resolve_room_addressee failed for %r "
+                        "(fallback routing will apply): %r",
+                        project_name, exc,
+                    )
+                    choice = []
+                if self._GLib is not None:
+                    self._GLib.idle_add(
+                        lambda choice=choice: (_deliver(choice), False)[1])
+                else:
+                    _deliver(choice)
+
+            if self._GLib is not None:
+                threading.Thread(target=_resolve_and_deliver, daemon=True).start()
+            else:
+                _resolve_and_deliver()
 
     def switch_to_tab(self, session_key: str):
         """

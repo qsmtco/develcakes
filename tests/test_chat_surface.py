@@ -1997,7 +1997,8 @@ class TestLiveHandlerTierDecision:
             def is_live_enabled(self):
                 return True
 
-            def append_live(self, payload, agent_name=None, agent_color=None):
+            def append_live(self, payload, agent_name=None, agent_color=None,
+                            *, session_key=None, fullbleed=False):
                 calls["live"] = payload
 
             def append_message(self, *a, **k):

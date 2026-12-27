@@ -14,6 +14,7 @@ import hashlib
 import os
 import stat
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -26,7 +27,6 @@ from ui.handlers.clip_paste_handler import (
     ClipPasteHandler,
     _RealFileIO,
 )
-
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 _CTRL = 4  # Gdk.ModifierType.CONTROL_MASK value in the fake below
@@ -76,7 +76,9 @@ class FakeClipboard:
     def get_formats(self):
         return self.formats
 
-    def read_texture_async(self, callback, *args):
+    def read_texture_async(self, cancellable, callback, *args):
+        # Real GTK4 PyGObject signature: read_texture_async(cancellable,
+        # callback). The handler passes None cancellable.
         self.read_calls += 1
         if self.sync_error is not None:
             raise self.sync_error
@@ -142,7 +144,7 @@ class FakeTextView:
 
 
 class _FakeEventControllerKey:
-    connections = []
+    connections: ClassVar[list] = []
 
     def __init__(self):
         self.connected = []
@@ -240,7 +242,7 @@ class TestFormatDetection:
         clipboard = FakeClipboard(
             formats=FakeFormats(gtypes=(FakeGdk.MemoryTexture,))
         )
-        handler, view, clip, fileio, nudge = _handler(clipboard=clipboard)
+        handler, _view, clip, _fileio, _nudge = _handler(clipboard=clipboard)
         consumed = handler._on_key_pressed(None, _KEY_V, 40, _CTRL)
         assert consumed is True
         assert clip.read_calls == 1
@@ -278,21 +280,21 @@ class TestFormatDetection:
 class TestTextPasteUnaffected:
     def test_no_image_formats_propagates_and_calls_nothing(self):
         clipboard = FakeClipboard(formats=FakeFormats(mimes=("text/plain",)))
-        handler, view, clip, fileio, nudge = _handler(clipboard=clipboard)
+        handler, _view, clip, _fileio, _nudge = _handler(clipboard=clipboard)
         result = handler._on_key_pressed(None, _KEY_V, 40, _CTRL)
         assert result is False  # EVENT_PROPAGATE
         assert clip.read_calls == 0
-        assert fileio.written == []
-        assert fileio.makedirs_calls == []
-        assert nudge.texts == []
-        assert view.get_buffer().text == ""
+        assert _fileio.written == []
+        assert _fileio.makedirs_calls == []
+        assert _nudge.texts == []
+        assert _view.get_buffer().text == ""
 
 
 # ── 2. Read → cache write → fence insertion ─────────────────────────
 
 class TestReadCacheInsert:
     def test_happy_path_writes_cache_and_inserts_exact_fence(self):
-        handler, view, clip, fileio, nudge = _handler()
+        handler, view, _clip, fileio, nudge = _handler()
         assert handler._on_key_pressed(None, _KEY_V, 40, _CTRL) is True
         path = _expected_path()
         assert fileio.written == [(path, _PNG)]
@@ -458,7 +460,7 @@ class TestGuards:
         assert "@mention" in nudge.texts[0]
 
     def test_email_like_at_is_not_a_mention(self):
-        handler, view, _clip, fileio, nudge = _handler(buffer_text="mail me a@b.com")
+        handler, _view, _clip, fileio, nudge = _handler(buffer_text="mail me a@b.com")
         handler._on_key_pressed(None, _KEY_V, 40, _CTRL)
         assert nudge.texts == []
         assert len(fileio.written) == 1

@@ -138,13 +138,13 @@ def _compose_text(text: str, *, role: str = "") -> tuple[str | None, str]:
 
 
 def _append_composed(surface, role: str, live_payload: str | None, html_fragment: str,
-                     agent_name, agent_color) -> None:
+                     agent_name, agent_color, session_key=None) -> None:
     """Append a composed message, choosing the live (T3) path when the surface
     supports it and the tier is enabled; otherwise the static append."""
     is_live = getattr(surface, "is_live_enabled", None)
     if live_payload is not None and callable(is_live) and is_live():
         surface.append_live(live_payload, agent_name=agent_name,
-                            agent_color=agent_color)
+                            agent_color=agent_color, session_key=session_key)
         return
     surface.append_message(_surface_role(role), html_fragment, agent_name=agent_name,
                            agent_color=agent_color)
@@ -195,6 +195,10 @@ class ChatRenderHandler:
         # created by the factory. None until window wires it (setter-injection
         # — no ARH/feed import here).
         self._live_bridge_approver = None
+        # SPEC-71 §2.3: injected typed-send callable (display_key, text).
+        # Window wires ChatHandler.send_text_for_surface. None → minted
+        # senders refuse at the surface reporter.
+        self._choice_send_fn = None
         self._main_content = None
         # SPEC-06 SP4: streaming pending buffers. Handler-side REPLACEMENT
         # buffer (not surface.stream_delta) because set_streaming_text — a
@@ -387,8 +391,24 @@ class ChatRenderHandler:
         display_key = mount_key or session_key
         surface = self._surfaces.get(display_key)
         if surface is None:
+            # SPEC-71 §2.3 mechanism (b): mint the resolved sender HERE,
+            # capturing display_key (mirrors the approver precedent). The
+            # surface attr is a resolved _choice_sender, not a factory.
+            _dk = display_key
+            _handler = self
+
+            # SPEC-71 LOW#8: read _choice_send_fn at CALL time (capture
+            # the handler, not the fn value) so a surface minted before
+            # set_choice_send_fn is wired still delivers afterwards.
+            def _choice_sender(text, _dk=_dk, _handler=_handler):
+                send_fn = _handler._choice_send_fn
+                if send_fn is None:
+                    raise RuntimeError("no choice sender wired")
+                return send_fn(_dk, text)
+
             surface = create_chat_surface(
-                live_bridge_approver=self._live_bridge_approver)
+                live_bridge_approver=self._live_bridge_approver,
+                choice_sender=_choice_sender)
             self._surfaces[display_key] = surface
         # SP5a FIX 1: retry — idempotent on every call (parent guard).
         mounted = self._mount_surface(display_key, surface, display_key)
@@ -581,7 +601,7 @@ class ChatRenderHandler:
             _logger.debug("render dropped: surface evicted after mount misses display_key=%r", display_key)
             return
         _append_composed(surface, role, live_payload, html_fragment,
-                         agent_name, agent_color)
+                         agent_name, agent_color, session_key=session_key)
         # FIX 1 (r3): the round-2 parent re-read reset that lived here is
         # REMOVED — the _mount_surface bool contract (read inside
         # _surface_for) is now the SOLE miss-reset mechanism, per the audit's
@@ -722,7 +742,8 @@ class ChatRenderHandler:
                         if surface is None:
                             return
                         _append_composed(surface, role, live_payload,
-                                         html_fragment, agent_name, agent_color)
+                                         html_fragment, agent_name, agent_color,
+                                         session_key=session_key)
                     except Exception:
                         _logger.exception("surface append failed — escaped raw text fallback")
                         try:
@@ -764,6 +785,11 @@ class ChatRenderHandler:
         ChatSurface's LiveBridge hands consequential page calls to it and NEVER
         executes anything itself."""
         self._live_bridge_approver = approver
+
+    def set_choice_send_fn(self, fn) -> None:
+        """SPEC-71 §2.3: late-bind the typed-send callable
+        ``fn(display_key, text)`` used by per-surface minted senders."""
+        self._choice_send_fn = fn
 
     def resolve_bridge_call(self, call_id: str, approved: bool) -> None:
         """SPEC-19 SP4: forward a card answer to every live surface's bridge.

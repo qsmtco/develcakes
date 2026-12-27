@@ -274,6 +274,8 @@ class MainWindow(Gtk.ApplicationWindow):
         # Promise. Setter-injection both ways; no cross-module imports.
         self._chat_render_handler.set_live_bridge_approver(
             self._agent_runtime_handler.request_live_bridge_approval)
+        self._chat_render_handler.set_choice_send_fn(
+            self._chat_handler.send_text_for_surface)
         self._agent_runtime_handler.set_live_bridge_resolver(
             self._resolve_live_bridge_call)
 
@@ -1408,7 +1410,8 @@ class MainWindow(Gtk.ApplicationWindow):
                         )
                         box["degraded"] = True
                     else:
-                        live_id = surface.append_live(html, agent_name=slug)
+                        live_id = surface.append_live(html, agent_name=slug,
+                                                      fullbleed=True)
                         if live_id is None:
                             box["error"] = "canvas surface is destroyed"
                         else:
