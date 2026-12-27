@@ -66,3 +66,4 @@ tests/test_dump_logo_b64.py
 
 # Acceptance gate (SPEC-47) — runtime output, never committed
 .acceptance/
+.crabcakes/canvases/

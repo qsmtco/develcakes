@@ -53,8 +53,9 @@ def test_document_preserves_input_order_and_stamps_epoch():
     assert "epoch: epoch" in doc
 
 
-def test_css_grid_and_hover():
-    assert "grid-template-columns: repeat(auto-fill, minmax(180px, 1fr))" in CANVASES_CSS
+def test_css_full_width_and_hover():
+    assert "#canvases { display: flex; flex-direction: column;" in CANVASES_CSS
+    assert "grid-template-columns:" not in CANVASES_CSS
     assert "#1f2335" in CANVASES_CSS
     assert "border-radius: 14px" in CANVASES_CSS
     assert "translateY(-2px)" in CANVASES_CSS

@@ -22,8 +22,7 @@ html { background: #1a1b26; height: 100%; }
 body { margin: 0; background: #1a1b26; color: #c0caf5;
        font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
        min-height: 100%; }
-#canvases { display: grid; gap: 12px; padding: 12px;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+#canvases { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
 .canvas-card { background: #1f2335; border: 1px solid #3b4261;
   border-radius: 14px; padding: 14px; position: relative;
   box-shadow: 0 1px 3px rgba(0,0,0,.35); overflow: hidden;
